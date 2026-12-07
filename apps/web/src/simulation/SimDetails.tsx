@@ -3,10 +3,20 @@ import { Link } from "react-router-dom";
 import type { Run } from "../api";
 import Button from "../components/Button";
 import { formatDate } from "../format";
+import { PROPOSALS_PATH, TEXT as PROPOSAL_TEXT } from "../proposals/proposalText";
 import { TEXT } from "./simText";
 
-/** 종목과 규칙 펼치기 + 판단 기록 링크(S4). 숙련은 펼친 채, 입문·중급은 접힌 채 시작. 상태 저장 없음 (S3a.design 2-3) */
-export default function SimDetails({ run, initiallyOpen }: { run: Run; initiallyOpen: boolean }) {
+/** 종목과 규칙 펼치기 + 판단 기록 링크(S4) + 기다리는 제안 링크(S5a, 있을 때만).
+ * 숙련은 펼친 채, 입문·중급은 접힌 채 시작. 상태 저장 없음 (S3a.design 2-3) */
+export default function SimDetails({
+  run,
+  initiallyOpen,
+  waiting = false,
+}: {
+  run: Run;
+  initiallyOpen: boolean;
+  waiting?: boolean;
+}) {
   const [open, setOpen] = useState(initiallyOpen);
   const panelId = useId();
   const { period, strategy, symbols } = run;
@@ -22,6 +32,11 @@ export default function SimDetails({ run, initiallyOpen }: { run: Run; initially
         <Link to={`/decisions?run=${run.id}`} className="btn btn--text btn--blue">
           {TEXT.decisionsLink}
         </Link>
+        {waiting && (
+          <Link to={PROPOSALS_PATH} className="btn btn--text btn--blue">
+            {PROPOSAL_TEXT.waitingLink}
+          </Link>
+        )}
       </div>
       <div id={panelId} className="sim-details-panel" hidden={!open}>
         <p className="sim-note">{TEXT.symbolsLine(formatDate(period.start, true), symbols.length)}</p>

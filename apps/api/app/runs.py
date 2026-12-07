@@ -84,13 +84,13 @@ def execute(conn: sqlite3.Connection, user_id: int, source: PriceSource) -> dict
 
 
 def latest(conn: sqlite3.Connection, user_id: int) -> dict[str, Any] | None:
-    """사용자의 가장 최근 실행 → Run, 없으면 None."""
-    return _get(conn, "r.user_id = ? ORDER BY r.id DESC LIMIT 1", (user_id,))
+    """사용자의 가장 최근 모의매매 실행 → Run, 없으면 None. 검증 실행은 안 본다 (D53)."""
+    return _get(conn, "r.user_id = ? AND r.kind = 'backtest' ORDER BY r.id DESC LIMIT 1", (user_id,))
 
 
 def by_id(conn: sqlite3.Connection, user_id: int, run_id: int) -> dict[str, Any] | None:
-    """그 사용자의 그 실행 → Run. 없거나 남의 것이면 None (D39)."""
-    return _get(conn, "r.id = ? AND r.user_id = ?", (run_id, user_id))
+    """그 사용자의 그 모의매매 실행 → Run. 없거나 남의 것이거나 검증 실행이면 None (D39·D53)."""
+    return _get(conn, "r.id = ? AND r.user_id = ? AND r.kind = 'backtest'", (run_id, user_id))
 
 
 def _get(conn: sqlite3.Connection, where: str, params: tuple) -> dict[str, Any] | None:

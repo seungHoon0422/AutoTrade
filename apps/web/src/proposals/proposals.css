@@ -1,0 +1,149 @@
+/* 변경 제안 (docs/steps/S5a.design.md 1·2절). 상자·그림자 없이 선으로 나눈 5줄 */
+.prop-list {
+  margin: var(--sp-8) 0 0;
+  border-bottom: var(--border);
+}
+
+.prop-row {
+  display: grid;
+  grid-template-columns: var(--prop-label-w) minmax(0, 1fr);
+  column-gap: var(--sp-4);
+  align-items: baseline;
+  padding: var(--sp-4) 0;
+  border-top: var(--border);
+}
+
+.prop-row dt {
+  font-size: var(--fs-13);
+  line-height: var(--lh-15); /* 내용 첫 줄과 기준선 맞춤 */
+  font-weight: var(--fw-400);
+  color: var(--ink-500);
+}
+
+.prop-row dd {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  font-weight: var(--fw-400);
+  color: var(--ink-900);
+  word-break: keep-all;
+}
+
+.prop-row dd p {
+  margin: 0;
+}
+
+/* 근거 링크: 위 4, 13/600 blue. 터치 높이 44는 .btn--text */
+.prop-evidence {
+  margin-top: var(--sp-1);
+}
+
+/* 그래서 표: basis-table 모양, 숫자 열 2개 */
+.prop-table {
+  margin-top: 0;
+}
+
+.prop-table thead th {
+  width: var(--prop-num-w);
+  padding-top: 0;
+}
+
+/* 첫 행 위 선은 바깥 줄 선과 겹쳐서 그리지 않는다 */
+.prop-table thead th,
+.prop-table thead td {
+  border-bottom: 0;
+}
+
+.prop-table tbody tr:first-child > * {
+  border-top: 0;
+}
+
+.prop-table tbody th {
+  font-weight: var(--fw-400);
+}
+
+.prop-table .prop-now {
+  color: var(--ink-500);
+}
+
+.prop-table .prop-next {
+  font-weight: var(--fw-600);
+}
+
+/* 행동 줄: 위 40 */
+.prop-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--sp-4);
+  margin-top: var(--sp-10);
+}
+
+.prop-note {
+  margin: 0;
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--ink-500);
+}
+
+.prop-done {
+  margin: 0;
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  color: var(--ink-900);
+}
+
+.prop-done:focus {
+  outline: none;
+}
+
+.prop-actions .error-line {
+  margin: 0;
+}
+
+/* 내 에이전트·모의매매의 "기다리는 제안이 있어요" */
+.prop-waiting {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  margin-top: var(--sp-4);
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  font-weight: var(--fw-600);
+  color: var(--blue-600);
+  text-decoration: none;
+}
+
+.prop-waiting:active {
+  color: var(--blue-700);
+}
+
+@media (max-width: 767px) {
+  .prop-row {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--sp-1);
+  }
+
+  .prop-row dt {
+    line-height: var(--lh-13);
+  }
+
+  .prop-table thead th {
+    width: var(--prop-num-w-sm);
+  }
+
+  .prop-actions {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .prop-actions .prop-note {
+    margin-top: var(--sp-1);
+  }
+}
+
+/* 내 에이전트: 시각 줄 아래 16, 금액 블록보다 위 */
+.prop-waiting-row {
+  margin: 0;
+}

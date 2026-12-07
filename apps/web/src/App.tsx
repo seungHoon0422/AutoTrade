@@ -6,6 +6,7 @@ import AgentPage from "./agent/AgentPage";
 import DecisionsPage from "./decisions/DecisionsPage";
 import { DEFAULT_PATH, MENU } from "./menu";
 import OnboardingPage from "./onboarding/OnboardingPage";
+import ProposalPage from "./proposals/ProposalPage";
 import SimulationPage from "./simulation/SimulationPage";
 
 /** 내용이 생긴 메뉴. 나머지는 제목만 있는 빈 페이지. */
@@ -23,8 +24,11 @@ export default function App() {
         {MENU.map((item) => (
           <Route key={item.path} path={item.path} element={PAGES[item.path] ?? <Page title={item.label} />} />
         ))}
-        {/* 옛 경로 (D22) */}
+        {/* 내 에이전트 안 화면 (D40). 메뉴는 "내 에이전트"가 선택 상태 */}
+        <Route path="/agent/proposals" element={<ProposalPage />} />
+        {/* 옛 경로 (D22·D40) */}
         <Route path="/harness" element={<Navigate to="/agent" replace />} />
+        <Route path="/proposals" element={<Navigate to="/agent/proposals" replace />} />
       </Route>
       <Route path="*" element={<Navigate to={DEFAULT_PATH} replace />} />
     </Routes>

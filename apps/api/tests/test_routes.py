@@ -201,6 +201,21 @@ def test_import_boundaries():
         assert not [n for n in _imports(path) if "backtest" in n or "harness_builder" in n], path.name
 
 
+# S5a (D51·D52, S5a.arch.md 7절): 생성기는 가드레일·저장을 모르고, 가드레일은 생성기·제안을 모른다
+PROPOSER_FORBIDDEN = ("guardrails", "db", "runs", "prices", "proposals", "versions", "user_settings", "sqlite3")
+GUARDRAILS_FORBIDDEN = ("proposer", "proposals", "runs", "versions", "user_settings")
+
+
+def test_import_boundaries_proposals():
+    names = _imports(APP_DIR / "proposer.py")
+    assert "backtest" in names or ".backtest" in names or any(n.endswith("backtest") for n in names)
+    assert not [n for n in names if any(x in n for x in PROPOSER_FORBIDDEN)], names
+    for path in (APP_DIR / "guardrails").glob("*.py"):
+        assert not [n for n in _imports(path) if any(x in n for x in GUARDRAILS_FORBIDDEN)], path.name
+    writers = sorted(p.name for p in APP_DIR.rglob("*.py") if "INSERT INTO proposal_events" in p.read_text("utf-8"))
+    assert writers == ["proposals.py"]  # S5b에서 versions.py(만료) 추가
+
+
 def test_latest_run_before_and_after(client):
     client.post("/api/onboarding", json=US_EXPERT)
     res = client.get("/api/runs/latest")

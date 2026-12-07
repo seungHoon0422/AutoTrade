@@ -1,18 +1,21 @@
 """API: POST /api/onboarding, GET /api/agent, GET /api/agent/harness, POST /api/runs, GET /api/runs/latest,
-GET /api/runs/{id} (D11·D12·D13·D16~D19·D21·D32·D39)."""
+GET /api/runs/{id}, GET /api/proposals/latest, POST /api/proposals/{id}/reject
+(D11·D12·D13·D16~D19·D21·D32·D39·D51·D56)."""
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from . import backtest, guardrails, harness_builder, prices, runs
+from . import backtest, guardrails, harness_builder, prices, proposals, runs
 from .db import LOCAL_USER_ID, connect, utc_now
 
 router = APIRouter(prefix="/api")
+log = logging.getLogger(__name__)
 
 
 def current_user_id() -> int:
@@ -119,17 +122,25 @@ def post_run(
     user_id: int = Depends(current_user_id),
     source: prices.PriceSource = Depends(prices.price_source),
 ) -> dict[str, Any]:
-    """동기 실행. 매번 새로 계산해 새 행 (D32). 실패하면 runs·캐시 저장 0."""
+    """동기 실행. 매번 새로 계산해 새 행 (D32). 실패하면 runs·캐시 저장 0.
+
+    run 커밋 뒤 별도 트랜잭션으로 제안 생성 (D51). 제안이 안 생기거나 실패해도 run 응답은 그대로.
+    """
     conn = connect()
     try:
         try:
-            return {"run": runs.execute(conn, user_id, source)}
+            run = runs.execute(conn, user_id, source)
         except runs.NoAgent:
             raise HTTPException(status_code=409, detail="no_agent") from None
         except backtest.StrategyError:
             raise HTTPException(status_code=409, detail="strategy_invalid") from None
         except prices.PriceError:
             raise HTTPException(status_code=503, detail="prices_unavailable") from None
+        try:
+            proposals.after_run(conn, user_id, run["id"], source)
+        except Exception:  # 예상 밖 오류도 run을 실패로 만들지 않는다
+            log.exception("proposal after_run failed (run %s)", run["id"])
+        return {"run": run}
     finally:
         conn.close()
 
@@ -151,5 +162,30 @@ def get_run(run_id: int, user_id: int = Depends(current_user_id)) -> dict[str, A
     conn = connect()
     try:
         return {"run": runs.by_id(conn, user_id, run_id)}
+    finally:
+        conn.close()
+
+
+@router.get("/proposals/latest")
+def get_latest_proposal(user_id: int = Depends(current_user_id)) -> dict[str, Any]:
+    """가장 최근 제안 1건 (상태 무관), 없으면 null (D11·D56)."""
+    conn = connect()
+    try:
+        return {"proposal": proposals.latest(conn, user_id)}
+    finally:
+        conn.close()
+
+
+@router.post("/proposals/{proposal_id}/reject")
+def post_reject_proposal(proposal_id: int, user_id: int = Depends(current_user_id)) -> dict[str, Any]:
+    """거절. 규칙은 그대로. 404 proposal_not_found / 409 not_open (D56)."""
+    conn = connect()
+    try:
+        try:
+            return {"proposal": proposals.reject(conn, user_id, proposal_id)}
+        except proposals.ProposalNotFound:
+            raise HTTPException(status_code=404, detail="proposal_not_found") from None
+        except proposals.NotOpen:
+            raise HTTPException(status_code=409, detail="not_open") from None
     finally:
         conn.close()

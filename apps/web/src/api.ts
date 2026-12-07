@@ -173,3 +173,48 @@ export async function postRun(): Promise<Run> {
   }
   throw new Error(`POST /api/runs ${res.status}`);
 }
+
+/** 변경 제안 (S5a.arch.md 6절). 본문은 만든 때 글자 그대로 (D50) */
+export type ProposalStatus = "pending" | "rejected" | "approved" | "auto_applied" | "held" | "expired";
+
+export interface Proposal {
+  id: number;
+  created_at: string; // ISO8601 UTC
+  /** 이 제안이 본 버전 번호. 화면에 쓰지 않는다 */
+  base_version: number;
+  status: ProposalStatus;
+  decided: { by: "user" | "auto"; at: string; applied_version: number | null } | null;
+  change: { key: KeyValueKey; from: number; to: number };
+  position_krw: number;
+  problem: string;
+  expected: string;
+  risk: string;
+  steps: { kind: "checked" | "found" | "so"; text: string }[];
+  /** 근거 매매 건 주소 → /decisions?run={run_id}&t={t} (D39) */
+  evidence: { run_id: number; t: number; date: string }[];
+  /** S5b부터 */
+  validation: null;
+}
+
+/** 기다리는(열린) 제안인가: 링크 판단 (D56) */
+export function isOpen(p: Proposal | null): boolean {
+  return p !== null && (p.status === "pending" || p.status === "held");
+}
+
+/** 이미 끝난 제안에 거절 요청 (409 not_open) */
+export class NotOpenError extends Error {}
+
+/** 가장 최근 제안 1건(상태 무관), 없으면 null. 오류 규칙은 getAgent와 같다. */
+export async function getLatestProposal(): Promise<Proposal | null> {
+  const res = await request("/api/proposals/latest");
+  if (!res.ok) throw new Error(`GET /api/proposals/latest ${res.status}`);
+  return ((await res.json()) as { proposal: Proposal | null }).proposal;
+}
+
+/** 거절. 200 → proposal. 409 → NotOpenError(다시 불러와 상태 표시). 그 밖은 throw. */
+export async function rejectProposal(id: number): Promise<Proposal> {
+  const res = await request(`/api/proposals/${id}/reject`, { method: "POST" });
+  if (res.ok) return ((await res.json()) as { proposal: Proposal }).proposal;
+  if (res.status === 409) throw new NotOpenError("not_open");
+  throw new Error(`POST /api/proposals/${id}/reject ${res.status}`);
+}

@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   getAgent,
+  getLatestProposal,
   getLatestRun,
+  isOpen,
   postRun,
   PricesUnavailableError,
   type Agent,
@@ -36,6 +38,8 @@ export default function SimulationPage() {
   const [conditions, setConditions] = useState<Conditions | null>(null);
   const [run, setRun] = useState<Run | null>(null);
   const [runState, setRunState] = useState<RunState>("idle");
+  /** 기다리는 제안 링크. 부가 정보라 실패하면 링크만 숨긴다 (D56) */
+  const [waiting, setWaiting] = useState(false);
   const busy = useRef(false); // 두 번 눌러도 실행 1회
   const alive = useRef(true);
 
@@ -53,15 +57,22 @@ export default function SimulationPage() {
     }
   }, []);
 
+  const loadWaiting = useCallback(() => {
+    getLatestProposal()
+      .then((p) => alive.current && setWaiting(isOpen(p)))
+      .catch(() => alive.current && setWaiting(false));
+  }, []);
+
   useEffect(() => {
     alive.current = true;
     const timer = setTimeout(() => setShowLoading(true), LOADING_DELAY_MS);
     void load();
+    loadWaiting();
     return () => {
       alive.current = false;
       clearTimeout(timer);
     };
-  }, [load]);
+  }, [load, loadWaiting]);
 
   async function retryLoad() {
     setRetrying(true);
@@ -78,6 +89,7 @@ export default function SimulationPage() {
       if (!alive.current) return;
       setRun(next);
       setRunState("idle");
+      loadWaiting(); // 실행 직후 서버가 제안을 만들었을 수 있다 (D51)
     } catch (e) {
       if (alive.current) setRunState(e instanceof PricesUnavailableError ? "pricesFailed" : "serverFailed");
     } finally {
@@ -130,7 +142,12 @@ export default function SimulationPage() {
             {heading}
             <SimResult run={run} />
           </section>
-          <SimDetails key={run.id} run={run} initiallyOpen={agent.profile.experience === "expert"} />
+          <SimDetails
+            key={run.id}
+            run={run}
+            initiallyOpen={agent.profile.experience === "expert"}
+            waiting={waiting}
+          />
         </>
       );
     } else {

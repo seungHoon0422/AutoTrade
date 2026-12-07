@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { getHarness, type Harness, type KeyValueKey } from "../api";
+import { getHarness, getLatestProposal, isOpen, type Harness, type KeyValueKey } from "../api";
 import ErrorLine from "../components/ErrorLine";
 import Page from "../components/Page";
 import { formatLocal, formatWon } from "../format";
 import { KEY_VALUES } from "../onboarding/onboardingText";
+import { PROPOSALS_PATH, TEXT as PROPOSAL_TEXT } from "../proposals/proposalText";
 import MoneyBlock from "./MoneyBlock";
 import RawFiles from "./RawFiles";
 import { TEXT } from "./agentText";
@@ -12,6 +13,7 @@ import { computeMoney, DEFAULT_AMOUNT_MAN, WON_PER_MAN, type Money } from "./mon
 import "../components/Button.css";
 import "../onboarding/onboarding.css"; // .result-time, .basis-table
 import "./agent.css";
+import "../proposals/proposals.css"; // .prop-waiting
 
 /** 이 시간 전에는 main을 비워 둔다(깜빡임 방지). 8초 timeout은 api.ts */
 const LOADING_DELAY_MS = 300;
@@ -91,6 +93,8 @@ export default function AgentPage() {
   const [harness, setHarness] = useState<Harness | null>(null);
   /** 화면 안 계산용 기준 금액(만 원). 서버·localStorage·URL 어디에도 남기지 않는다 */
   const [amountMan, setAmountMan] = useState(DEFAULT_AMOUNT_MAN);
+  /** 기다리는 제안 링크. 부가 정보라 실패하면 링크만 숨긴다 (D56) */
+  const [waiting, setWaiting] = useState(false);
   const alive = useRef(true);
 
   // 요청 하나: GET /api/agent/harness 에 key_values·locked·files가 다 있다 (D19·D21)
@@ -109,6 +113,9 @@ export default function AgentPage() {
     alive.current = true;
     const timer = setTimeout(() => setShowLoading(true), LOADING_DELAY_MS);
     void load();
+    getLatestProposal()
+      .then((p) => alive.current && setWaiting(isOpen(p)))
+      .catch(() => alive.current && setWaiting(false));
     return () => {
       alive.current = false;
       clearTimeout(timer);
@@ -152,6 +159,13 @@ export default function AgentPage() {
           <time dateTime={harness.created_at}>{formatLocal(harness.created_at)}</time>
           {TEXT.createdSuffix}
         </p>
+        {waiting && (
+          <p className="prop-waiting-row">
+            <Link to={PROPOSALS_PATH} className="prop-waiting">
+              {PROPOSAL_TEXT.waitingLink}
+            </Link>
+          </p>
+        )}
         <MoneyBlock
           money={money}
           positions={harness.key_values.max_positions}
