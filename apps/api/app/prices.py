@@ -2,15 +2,21 @@
 
 - FdrPrices: FinanceDataReader `Close` 열 + write-once 파일 캐시
 - FakePrices: 가짜 픽스처 (AUTOTRADE_PRICES=fake). 실제 값 아님, 캐시 안 씀
+- QuoteSource (FdrQuotes / FakeQuotes): 종목 화면 표시용 시세 (S7a, D71). 백테스트에 안 쓴다 (D72)
 closes()는 요청한 종목이 전부 성공해야 반환한다. 하나라도 실패하면 PriceError (부분 결과 없음).
 """
 from __future__ import annotations
 
 import json
 import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Callable, Protocol
+from zoneinfo import ZoneInfo
 
 Bar = tuple[str, float]  # ("YYYY-MM-DD", 종가). 날짜 오름차순
 
@@ -141,3 +147,224 @@ class FakePrices:
 def price_source() -> PriceSource:
     """FastAPI 의존성. 요청마다 env를 읽는다 (db_path()와 같은 방식)."""
     return FakePrices() if os.environ.get("AUTOTRADE_PRICES") == "fake" else FdrPrices()
+
+
+# ---------------------------------------------------------------------------
+# 표시용 시세 (S7a, D71·D73·D74·D76). 종목 화면에만 쓴다. 위의 백테스트 시세와 캐시·클래스를 나눈다:
+# 백테스트 캐시는 write-once(D27)라 갱신되는 값과 섞이면 재현이 깨진다.
+# ---------------------------------------------------------------------------
+DEFAULT_QUOTE_DIR = API_DIR / "data" / "quotes"
+STOCKS_FIXTURE_PATH = API_DIR / "fixtures" / "fake_stocks.json"
+
+QUOTE_TIMEOUT_S = 10  # 외부 호출 한 번 (D76)
+QUOTE_RETRY_S = 60  # 같은 종목 실패 후 다시 부르지 않는 시간 (D76)
+QUOTE_YEARS = 5
+QUOTE_EXTRA_DAYS = 14
+
+# 마감 기준 시각 (D71): 이 시각 전의 오늘 봉은 장중 값이라 버린다
+MARKET_CLOSE = {
+    "kr": (ZoneInfo("Asia/Seoul"), 16, 0),
+    "us": (ZoneInfo("America/New_York"), 16, 30),
+}
+
+# 외부 호출은 이 풀 안에서만, future.result(timeout)으로 끊는다 (FDR에 timeout 인자가 없음, D76)
+_QUOTE_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="quotes")
+
+
+class QuoteSource(Protocol):
+    name: str
+
+    def daily(self, market: str, code: str) -> list[Bar]: ...
+
+
+def round_close(market: str, value: float | int | str) -> int | float:
+    """저장할 때 한 번 반올림 (D73): kr 정수, us 소수 2자리. ROUND_HALF_UP."""
+    q = Decimal("1") if market == "kr" else Decimal("0.01")
+    d = Decimal(str(value)).quantize(q, rounding=ROUND_HALF_UP)
+    return int(d) if market == "kr" else float(d)
+
+
+def _years_before(day: date, years: int) -> date:
+    try:
+        return day.replace(year=day.year - years)
+    except ValueError:  # 2월 29일
+        return day.replace(year=day.year - years, day=28)
+
+
+def _fdr_daily(code: str, start: str, end: str) -> list[Bar]:
+    """FinanceDataReader 일봉 `Close`, start~end. 반올림 전 값. 모든 실패는 PriceError."""
+    try:
+        import FinanceDataReader as fdr  # 지연 import (D35)
+
+        until = (date.fromisoformat(end) + timedelta(days=1)).isoformat()  # 미국 소스는 end 그날을 뺀다
+        df = fdr.DataReader(code, start, until)
+        if df is None or "Close" not in getattr(df, "columns", []):
+            raise PriceError(f"{code}: Close 열 없음")
+        bars: list[Bar] = []
+        for ts, close in df["Close"].items():
+            day = ts.strftime("%Y-%m-%d")
+            if day < start or day > end or close != close:  # 앞 하루 섞임(야후 시간대)·NaN 자르기
+                continue
+            bars.append((day, float(close)))
+    except PriceError:
+        raise
+    except Exception as e:  # 네트워크·파싱 등
+        raise PriceError(f"{code}: {type(e).__name__}: {e}") from None
+    return bars
+
+
+def _last_cutoff(market: str, now: datetime) -> datetime:
+    """가장 최근 마감 기준 시각 (UTC aware)."""
+    tz, hour, minute = MARKET_CLOSE[market]
+    local = now.astimezone(tz)
+    cutoff = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if local < cutoff:
+        cutoff -= timedelta(days=1)
+    return cutoff.astimezone(timezone.utc)
+
+
+class FdrQuotes:
+    """data/quotes/fdr/{market}/{code}.json, 덮어쓰기 허용 (D71). 목록에 있는 코드로만 부른다 (D76)."""
+
+    name = "fdr"
+
+    def __init__(
+        self,
+        cache_dir: Path = DEFAULT_QUOTE_DIR,
+        fetch: Callable[[str, str, str], list[Bar]] = _fdr_daily,
+        now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        timeout_s: float = QUOTE_TIMEOUT_S,
+    ) -> None:
+        self.cache_dir = cache_dir
+        self.fetch = fetch
+        self.now = now
+        self.timeout_s = timeout_s
+        self._locks: dict[tuple[str, str], threading.Lock] = {}
+        self._locks_guard = threading.Lock()
+        self._failed_at: dict[tuple[str, str], float] = {}
+
+    def _path(self, market: str, code: str) -> Path:
+        return self.cache_dir / self.name / market / f"{code}.json"
+
+    def _lock(self, key: tuple[str, str]) -> threading.Lock:
+        with self._locks_guard:
+            return self._locks.setdefault(key, threading.Lock())
+
+    @staticmethod
+    def _read(path: Path) -> tuple[datetime, list[Bar]] | None:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            fetched_at = datetime.strptime(data["fetched_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            return fetched_at, [(d, p) for d, p in data["bars"]]
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def daily(self, market: str, code: str) -> list[Bar]:
+        key = (market, code)
+        path = self._path(market, code)
+        with self._lock(key):  # 같은 종목 동시 요청은 한 번만 받는다
+            cached = self._read(path)
+            now = self.now()
+            if cached is not None and cached[0] >= _last_cutoff(market, now):
+                return cached[1]
+            failed = self._failed_at.get(key)
+            if failed is not None and time.monotonic() - failed < QUOTE_RETRY_S:
+                if cached is not None:
+                    return cached[1]
+                raise PriceError(f"{code}: 최근 실패, 잠시 뒤 다시")
+            try:
+                bars = self._fetch(market, code, now)
+            except PriceError:
+                self._failed_at[key] = time.monotonic()
+                if cached is not None:  # 낡은 파일 그대로 (날짜가 화면에 보이므로 사실)
+                    return cached[1]
+                raise
+            self._failed_at.pop(key, None)
+            self._write(path, market, code, now, bars)
+            return bars
+
+    def _fetch(self, market: str, code: str, now: datetime) -> list[Bar]:
+        tz, hour, minute = MARKET_CLOSE[market]
+        local = now.astimezone(tz)
+        today = local.date()
+        start = (_years_before(today, QUOTE_YEARS) - timedelta(days=QUOTE_EXTRA_DAYS)).isoformat()
+        future = _QUOTE_POOL.submit(self.fetch, code, start, today.isoformat())
+        try:
+            raw = future.result(timeout=self.timeout_s)
+        except PriceError:
+            raise
+        except Exception as e:  # 타임아웃 포함
+            future.cancel()
+            raise PriceError(f"{code}: {type(e).__name__}: {e}") from None
+        before_close = (local.hour, local.minute) < (hour, minute)
+        bars: list[Bar] = []
+        for day, close in raw:
+            if before_close and day == today.isoformat():  # 장중 값이 "종가"로 보이지 않게
+                continue
+            bars.append((day, round_close(market, close)))
+        if not bars:
+            raise PriceError(f"{code}: 빈 결과")
+        if any(p <= 0 for _, p in bars):
+            raise PriceError(f"{code}: 0 이하 종가")
+        return bars
+
+    def _write(self, path: Path, market: str, code: str, now: datetime, bars: list[Bar]) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(f".tmp{os.getpid()}.{threading.get_ident()}")
+        tmp.write_text(
+            json.dumps(
+                {"source": self.name, "market": market, "code": code,
+                 "fetched_at": now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                 "bars": [[d, p] for d, p in bars]},
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        os.replace(tmp, path)
+
+
+class FakeQuotes:
+    """가짜 표시용 시세 (D74). fixtures/fake_stocks.json의 공식. 실제 값 아님. 캐시·네트워크 없음."""
+
+    name = "fake"
+    DAYS = 1320
+
+    def __init__(self, fixture_path: Path = STOCKS_FIXTURE_PATH) -> None:
+        self.fixture_path = fixture_path
+
+    @classmethod
+    def dates(cls, end: str) -> list[str]:
+        """end에서 거꾸로 평일(월~금) DAYS개, 오름차순. 휴일 없음."""
+        out: list[str] = []
+        day = date.fromisoformat(end)
+        while len(out) < cls.DAYS:
+            if day.weekday() < 5:
+                out.append(day.isoformat())
+            day -= timedelta(days=1)
+        return out[::-1]
+
+    def daily(self, market: str, code: str) -> list[Bar]:
+        data = json.loads(self.fixture_path.read_text(encoding="utf-8"))
+        stock = next((s for s in data["stocks"] if s["market"] == market and s["code"] == code), None)
+        if stock is None or "quote" not in stock:
+            raise PriceError(f"{code}: 가짜 시세 없음")
+        q = stock["quote"]
+        base, step, phase = Decimal(str(q["base"])), Decimal(str(q["step"])), int(q["phase"])
+        return [
+            (day, round_close(market, base + step * abs((i + phase) % 40 - 20)))
+            for i, day in enumerate(self.dates(data["end"]))
+        ]
+
+
+_FDR_QUOTES: FdrQuotes | None = None
+
+
+def quote_source() -> QuoteSource:
+    """FastAPI 의존성. AUTOTRADE_PRICES=fake 하나로 price_source()와 같이 전환 (D74).
+    실제 쪽은 앱 하나에 하나(종목별 Lock·실패 시각을 메모리에 둔다)."""
+    global _FDR_QUOTES
+    if os.environ.get("AUTOTRADE_PRICES") == "fake":
+        return FakeQuotes()
+    if _FDR_QUOTES is None:
+        _FDR_QUOTES = FdrQuotes()
+    return _FDR_QUOTES

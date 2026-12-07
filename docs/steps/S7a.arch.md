@@ -140,7 +140,7 @@ GET /api/stocks/{market}/{code}?range=1m|3m|1y|5y       S7b (없으면 1y. 다�
     {"market": "kr", "exchange": "KOSPI",  "code": "000660", "name": "SK하이닉스",     "quote": {"base": 90000, "step": 900, "phase": 10}},
     {"market": "kr", "exchange": "KOSPI",  "code": "035720", "name": "카카오",         "quote": {"base": 30000, "step": 300, "phase": 15}},
     {"market": "kr", "exchange": "KOSDAQ", "code": "247540", "name": "에코프로비엠",   "quote": {"base": 80000, "step": 800, "phase": 25}},
-    {"market": "us", "exchange": "NASDAQ", "code": "AAPL",  "name": "Apple Inc.",              "quote": {"base": 150, "step": 1.25, "phase": 30}},
+    {"market": "us", "exchange": "NASDAQ", "code": "AAPL",  "name": "Apple Inc.",              "quote": {"base": 150, "step": 1.25, "phase": 12}},
     {"market": "us", "exchange": "NASDAQ", "code": "NVDA",  "name": "NVIDIA Corporation",      "quote": {"base": 40,  "step": 0.5,  "phase": 20}},
     {"market": "us", "exchange": "NASDAQ", "code": "MSFT",  "name": "Microsoft Corporation",   "quote": {"base": 300, "step": 2.5,  "phase": 35}},
     {"market": "us", "exchange": "NYSE",   "code": "BRK-B", "name": "Berkshire Hathaway Inc.", "quote": {"base": 350, "step": 3,    "phase": 12}},
@@ -153,6 +153,7 @@ GET /api/stocks/{market}/{code}?range=1m|3m|1y|5y       S7b (없으면 1y. 다�
 - 종가 i = `base + step × |((i + phase) mod 40) − 20|`, kr 정수, us 소수 2자리. 실제 값이 아님이 공식으로 드러남.
 - `quote` 없는 APLE → `PriceError` → 503 `prices_unavailable`(실패 화면 QA). "apple" 검색은 2건(순서 규칙 확인).
 - phase는 개발이 테스트로 확인해 조정: **005930 마지막 날 상승, AAPL 마지막 날 하락**이 되게(상승·하락 색 QA). 조정한 값을 이 표에 반영.
+  - 개발 조정(2026-12-08): AAPL phase 30 → **12**(30이면 마지막 날 +$1.25 상승). 005930은 0 그대로(+500 상승). `tests/test_stocks.py` `test_head_005930_up`·`test_head_aapl_down`이 확인.
 - NVDA는 universe 미국 후보 + 가짜 실행에 손절 기록 → 관계 줄 QA. 카카오·IBM은 후보 아님 → 관계 줄 없음 QA.
 
 ## 7. 관계 줄 (S7b, D75)

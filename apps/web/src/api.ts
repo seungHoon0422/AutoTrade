@@ -332,3 +332,98 @@ export async function postRollback(toVersion: number): Promise<Agent> {
   }
   throw new Error(`POST /api/agent/rollback ${res.status}`);
 }
+
+/* ---- 종목 (S7a·S7b, D69·D70) ---- */
+
+export type Exchange = "KOSPI" | "KOSDAQ" | "NASDAQ" | "NYSE";
+
+/** 목록의 한 종목 (검색 결과 한 줄, 시세 실패 때 머리) */
+export interface StockBasics {
+  market: Market;
+  exchange: Exchange;
+  code: string;
+  name: string;
+}
+
+/** 날짜("YYYY-MM-DD", 시장 현지)와 그날 종가(시장 통화) */
+export interface ClosePoint {
+  date: string;
+  close: number;
+}
+
+export type ChartRange = "1m" | "3m" | "1y" | "5y";
+
+export interface StockChart {
+  range: ChartRange;
+  /** 날짜 오름차순, 줄이지 않음 (D73) */
+  points: [string, number][];
+  first: ClosePoint;
+  last: ClosePoint;
+  /** 종가 기준, 같으면 이른 날짜 */
+  high: ClosePoint;
+  low: ClosePoint;
+  change: number;
+  change_pct: number;
+}
+
+/** 내 에이전트와의 관계 (D75). 서버는 사실만, 문구는 화면에서 */
+export interface StockRelation {
+  candidate: boolean;
+  universe_as_of: string;
+  /** 최근 모의매매에서 이 종목 매매가 없으면 null. t = 그 실행 trades 순번 (D39) */
+  run: {
+    id: number;
+    period: { start: string; end: string };
+    trades: { t: number; date: string; action: string }[];
+  } | null;
+}
+
+export interface Stock extends StockBasics {
+  currency: "KRW" | "USD";
+  last: ClosePoint;
+  /** 직전 봉. 봉이 하나뿐이면 null (change·change_pct도 null) */
+  prev: ClosePoint | null;
+  change: number | null;
+  change_pct: number | null;
+  chart: StockChart;
+  relation: StockRelation | null;
+}
+
+/** 종목 목록 파일을 아직 받지 못함 (503 listing_unavailable) */
+export class ListingUnavailableError extends Error {}
+
+/** 종목은 목록에 있는데 시세를 받지 못함 (503 prices_unavailable). 이름을 띄울 기본값을 싣는다 */
+export class StockPricesError extends PricesUnavailableError {
+  stock: StockBasics | null;
+  constructor(stock: StockBasics | null) {
+    super("prices_unavailable");
+    this.stock = stock;
+  }
+}
+
+const SEARCH_TIMEOUT_MS = 10_000;
+const STOCK_TIMEOUT_MS = 15_000;
+
+/** 종목 찾기. 최대 20, 서버 순서 그대로 (D69). 503 listing_unavailable → ListingUnavailableError.
+ * 그 밖(5xx·네트워크·timeout)은 throw. */
+export async function searchStocks(q: string): Promise<StockBasics[]> {
+  const res = await request(`/api/stocks/search?q=${encodeURIComponent(q)}`, {}, SEARCH_TIMEOUT_MS);
+  if (res.ok) return ((await res.json()) as { results: StockBasics[] }).results;
+  if (res.status === 503 && (await detailOf(res)) === "listing_unavailable") throw new ListingUnavailableError();
+  throw new Error(`GET /api/stocks/search ${res.status}`);
+}
+
+/** 종목 화면 하나 (D70). 없는 종목 → null. 503 listing_unavailable → ListingUnavailableError,
+ * 503 prices_unavailable → StockPricesError(기본값 포함). 그 밖은 throw. */
+export async function getStock(market: Market, code: string, range: ChartRange): Promise<Stock | null> {
+  const path = `/api/stocks/${market}/${encodeURIComponent(code)}?range=${range}`;
+  const res = await request(path, {}, STOCK_TIMEOUT_MS);
+  if (res.ok) return ((await res.json()) as { stock: Stock | null }).stock;
+  if (res.status === 503) {
+    // 프록시가 백엔드 꺼짐을 5xx로 돌려줄 수 있어 detail로 구분한다
+    const body = (await res.json().catch(() => ({}))) as { detail?: unknown; stock?: StockBasics };
+    if (body.detail === "listing_unavailable") throw new ListingUnavailableError();
+    if (body.detail === "prices_unavailable") throw new StockPricesError(body.stock ?? null);
+  }
+  throw new Error(`GET /api/stocks/${market}/${code} ${res.status}`);
+}

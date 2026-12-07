@@ -68,3 +68,10 @@ export function formatLocalDay(iso: string): string {
   const d = new Date(iso);
   return `${d.getMonth() + 1}월 ${d.getDate()}일`;
 }
+
+/** 부호 붙은 1주 가격: 국내 formatSignedWon("+500 원"), 미국 "+$1.25" / "−$1.25"(U+2212). 0 → 부호 없음 */
+export function formatSignedPrice(value: number, market: Market): string {
+  if (market === "kr") return formatSignedWon(value);
+  if (value === 0) return formatPrice(0, market);
+  return `${value > 0 ? "+" : "−"}${formatPrice(Math.abs(value), market)}`;
+}

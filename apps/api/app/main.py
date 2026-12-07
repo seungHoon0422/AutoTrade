@@ -1,4 +1,4 @@
-"""FastAPI 앱. 시작 시 스키마 생성 + 로컬 사용자 보장. 가짜 시세 모드는 별도 DB만 (D34)."""
+"""FastAPI 앱. 시작 시 스키마 생성 + 로컬 사용자 보장 + 종목 목록 배경 갱신. 가짜 시세 모드는 별도 DB만 (D34)."""
 from __future__ import annotations
 
 import os
@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from . import listing
 from .db import DEFAULT_DB_PATH, db_path, init_db
 from .routes import router
 
@@ -16,6 +17,7 @@ async def lifespan(_app: FastAPI):
     if os.environ.get("AUTOTRADE_PRICES") == "fake" and db_path().resolve() == DEFAULT_DB_PATH.resolve():
         raise RuntimeError("가짜 시세 모드는 AUTOTRADE_DB를 따로 지정해야 합니다 (D34)")
     init_db()
+    listing.start_background_refresh()  # 종목 목록: 배경에서만, 시작을 막지 않는다 (D68). 가짜 모드면 없음
     yield
 
 

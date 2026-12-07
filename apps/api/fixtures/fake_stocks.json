@@ -1,0 +1,17 @@
+{
+  "_note": "가짜 종목 목록과 표시용 시세 (D74). 실제 값 아님. 종가 i = base + step * |((i + phase) mod 40) - 20|, end에서 거꾸로 평일 1,320개",
+  "end": "2026-12-04",
+  "stocks": [
+    {"market": "kr", "exchange": "KOSPI",  "code": "005930", "name": "삼성전자",       "quote": {"base": 50000, "step": 500, "phase": 0}},
+    {"market": "kr", "exchange": "KOSPI",  "code": "005935", "name": "삼성전자우",     "quote": {"base": 40000, "step": 400, "phase": 5}},
+    {"market": "kr", "exchange": "KOSPI",  "code": "000660", "name": "SK하이닉스",     "quote": {"base": 90000, "step": 900, "phase": 10}},
+    {"market": "kr", "exchange": "KOSPI",  "code": "035720", "name": "카카오",         "quote": {"base": 30000, "step": 300, "phase": 15}},
+    {"market": "kr", "exchange": "KOSDAQ", "code": "247540", "name": "에코프로비엠",   "quote": {"base": 80000, "step": 800, "phase": 25}},
+    {"market": "us", "exchange": "NASDAQ", "code": "AAPL",  "name": "Apple Inc.",              "quote": {"base": 150, "step": 1.25, "phase": 12}},
+    {"market": "us", "exchange": "NASDAQ", "code": "NVDA",  "name": "NVIDIA Corporation",      "quote": {"base": 40,  "step": 0.5,  "phase": 20}},
+    {"market": "us", "exchange": "NASDAQ", "code": "MSFT",  "name": "Microsoft Corporation",   "quote": {"base": 300, "step": 2.5,  "phase": 35}},
+    {"market": "us", "exchange": "NYSE",   "code": "BRK-B", "name": "Berkshire Hathaway Inc.", "quote": {"base": 350, "step": 3,    "phase": 12}},
+    {"market": "us", "exchange": "NYSE",   "code": "IBM",   "name": "International Business Machines", "quote": {"base": 140, "step": 1, "phase": 8}},
+    {"market": "us", "exchange": "NYSE",   "code": "APLE",  "name": "Apple Hospitality REIT Inc"}
+  ]
+}

@@ -73,6 +73,13 @@
   --switch-w: 44px; /* 스위치 트랙 폭 */
   --switch-h: 24px; /* 스위치 트랙 높이 */
   --switch-knob: 20px; /* 스위치 손잡이 지름 */
+  --chart-h: 240px; /* 선 차트 높이 (데스크톱) */
+  --chart-h-sm: 180px; /* 선 차트 높이 (767px 이하) */
+  --chart-dot-r: 4px; /* 올려 보기 점 반지름 (지름 8) */
+  --chart-single-r: 3px; /* 점이 하나뿐일 때 반지름 (지름 6) */
+  --chart-dash: 4px; /* 처음 종가 점선 간격 */
+  --stock-label-w: 64px; /* 종목 기간 표: 라벨 열 (데스크톱) */
+  --stock-label-w-sm: 48px; /* 종목 기간 표: 라벨 열 (767px 이하) */
   --bp-md: 768px; /* 참고용. 미디어쿼리는 CSS 변수를 못 써서 768px / 767px 를 직접 쓴다. */
 
   /* 전환 */

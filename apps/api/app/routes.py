@@ -1,6 +1,7 @@
 """API: POST /api/onboarding, GET /api/agent, GET /api/agent/harness, POST /api/runs, GET /api/runs/latest,
 GET /api/runs/{id}, GET /api/proposals/latest, POST /api/proposals/{id}/reject·/validate·/approve,
-PUT /api/settings/auto-apply, GET /api/agent/history, POST /api/agent/rollback (D8·D11·D12·D13·D16~D19·D21·D32·D39·D42·D51·D53·D54·D55·D56·D62·D63)."""
+PUT /api/settings/auto-apply, GET /api/agent/history, POST /api/agent/rollback,
+GET /api/stocks/search, GET /api/stocks/{market}/{code} (D8·D11·D12·D13·D16~D19·D21·D32·D39·D42·D51·D53·D54·D55·D56·D62·D63·D69·D70)."""
 from __future__ import annotations
 
 import json
@@ -8,10 +9,11 @@ import logging
 import sqlite3
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt
 
-from . import backtest, guardrails, harness_builder, prices, proposals, runs, user_settings, versions
+from . import backtest, guardrails, harness_builder, listing, prices, proposals, runs, stocks, user_settings, versions
 from .db import LOCAL_USER_ID, connect, utc_now
 
 router = APIRouter(prefix="/api")
@@ -317,3 +319,37 @@ def post_approve_proposal(proposal_id: int, user_id: int = Depends(current_user_
         return {"proposal": proposal, "agent": _current_agent(conn, user_id)}
     finally:
         conn.close()
+
+
+@router.get("/stocks/search")
+def search_stocks(
+    q: str = Query("", max_length=40),
+    source: listing.ListingSource = Depends(listing.listing_source),
+) -> dict[str, Any]:
+    """종목 찾기 (D69). 빈 q → []. 최대 20, 글자 일치 순서만. 목록 파일이 없으면 503 listing_unavailable."""
+    try:
+        return {"results": listing.search(source, q)}
+    except listing.ListingUnavailable:
+        raise HTTPException(status_code=503, detail="listing_unavailable") from None
+
+
+@router.get("/stocks/{market}/{code}", response_model=None)
+def get_stock(
+    market: Literal["kr", "us"],
+    code: str,
+    rng: Literal["1m", "3m", "1y", "5y"] = Query("1y", alias="range"),
+    user_id: int = Depends(current_user_id),
+    source: listing.ListingSource = Depends(listing.listing_source),
+    quotes: prices.QuoteSource = Depends(prices.quote_source),
+) -> dict[str, Any] | JSONResponse:
+    """종목 화면 하나 = 읽기 API 하나 (D19·D70). 형식 틀림·목록에 없음 → stock null (D11).
+    503 listing_unavailable / 503 prices_unavailable(+ stock 기본값: 이름을 띄울 수 있게)."""
+    try:
+        stock = stocks.view(connect, user_id, source, quotes, market, code, rng)
+    except listing.ListingUnavailable:
+        raise HTTPException(status_code=503, detail="listing_unavailable") from None
+    except stocks.PricesUnavailable as e:
+        return JSONResponse(
+            status_code=503, content={"detail": "prices_unavailable", "stock": stocks.basics(e.listed)}
+        )
+    return {"stock": stock}

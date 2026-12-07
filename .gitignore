@@ -10,3 +10,5 @@ __pycache__/
 *.db
 .pytest_cache/
 apps/api/data/prices/
+apps/api/data/listings/
+apps/api/data/quotes/
