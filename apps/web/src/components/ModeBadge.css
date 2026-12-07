@@ -1,0 +1,17 @@
+.mode-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: var(--sp-6);
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  font-weight: var(--fw-600);
+  color: var(--ink-900);
+  background: var(--bg-sub);
+  border: var(--border);
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+}

@@ -1,0 +1,14 @@
+.page-title {
+  margin: 0;
+  padding-top: var(--sp-6);
+  font-size: var(--fs-28);
+  line-height: var(--lh-28);
+  font-weight: var(--fw-700);
+  letter-spacing: var(--tracking-tight);
+}
+
+@media (min-width: 768px) {
+  .page-title {
+    padding-top: var(--sp-10);
+  }
+}

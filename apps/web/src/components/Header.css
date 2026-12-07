@@ -1,0 +1,135 @@
+.header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--bg);
+  border-bottom: var(--border);
+}
+
+.header-inner {
+  display: flex;
+  align-items: center;
+  height: var(--header-h);
+}
+
+/* 로고 */
+.logo {
+  flex-shrink: 0;
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  font-weight: var(--fw-700);
+  letter-spacing: var(--tracking-tight);
+  color: var(--ink-900);
+  white-space: nowrap;
+}
+
+/* 오른쪽 끝: 모의 배지 (+ 모바일 메뉴 버튼) */
+.header-end {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-left: auto;
+}
+
+/* 탭 (768px 이상) */
+.nav-tabs {
+  display: none;
+  height: 100%;
+  margin-left: var(--sp-10);
+}
+
+.nav-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: var(--header-h);
+  padding: 0 var(--sp-3);
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  font-weight: var(--fw-500);
+  color: var(--ink-500);
+  white-space: nowrap;
+  transition: color var(--dur-fast);
+}
+
+.nav-tab:hover {
+  color: var(--ink-900);
+}
+
+.nav-tab[aria-current="page"] {
+  color: var(--blue-600);
+}
+
+/* 선택 막대: 텍스트 폭, 헤더 아래 선 위에 겹침 */
+.nav-tab[aria-current="page"]::after {
+  content: "";
+  position: absolute;
+  left: var(--sp-3);
+  right: var(--sp-3);
+  bottom: calc(-1 * var(--border-w));
+  height: var(--border-w-strong);
+  background: var(--blue-600);
+}
+
+/* 모바일 메뉴 (767px 이하) */
+.mobile-menu-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--touch-min);
+  height: var(--touch-min);
+  padding: 0;
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  font-weight: var(--fw-500);
+  color: var(--ink-900);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.mobile-menu-panel {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border-top: var(--border);
+  border-bottom: var(--border);
+}
+
+.mobile-menu-panel[hidden] {
+  display: none;
+}
+
+.mobile-menu-item {
+  display: flex;
+  align-items: center;
+  height: var(--menu-item-h);
+  padding: 0 var(--sp-4);
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  font-weight: var(--fw-500);
+  color: var(--ink-900);
+}
+
+.mobile-menu-item + .mobile-menu-item {
+  border-top: var(--border);
+}
+
+.mobile-menu-item[aria-current="page"] {
+  color: var(--blue-600);
+  background: var(--blue-50);
+}
+
+@media (min-width: 768px) {
+  .nav-tabs {
+    display: flex;
+  }
+
+  .mobile-menu {
+    display: none;
+  }
+}
