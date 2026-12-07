@@ -289,3 +289,27 @@ export async function approveProposal(id: number): Promise<{ proposal: Proposal;
   if (res.status === 409) throw new NotOpenError(String(await detailOf(res)));
   throw new Error(`POST /api/proposals/${id}/approve ${res.status}`);
 }
+
+/** 변경 이력 한 줄 = 버전 1개 (S5a.arch 6절 + S6a.spec 보완). 버전 번호는 주소 ?v= 에만 쓴다 */
+export interface HistoryItem {
+  version: number;
+  created_at: string; // ISO8601 UTC
+  source: "onboarding" | "proposal" | "rollback";
+  /** 진단이면 null */
+  by: "user" | "auto" | null;
+  /** 부모와 비교한 바뀐 값. 진단이면 [] */
+  changes: { key: KeyValueKey; from: number; to: number }[];
+  /** 그 버전의 세 값 (그래서 표 금액, 처음 규칙 표) */
+  key_values: Record<KeyValueKey, number>;
+  rollback_to: number | null;
+  proposal: Pick<Proposal, "id" | "problem" | "steps" | "evidence" | "validation"> | null;
+  /** 그 버전으로 돌린 가장 최근 모의매매(검증 제외). 없으면 null */
+  after: (Summary & { run_id: number; period_start: string }) | null;
+}
+
+/** 변경 이력, 최신순. 에이전트 없으면 []. 오류 규칙은 getAgent와 같다. */
+export async function getHistory(): Promise<HistoryItem[]> {
+  const res = await request("/api/agent/history");
+  if (!res.ok) throw new Error(`GET /api/agent/history ${res.status}`);
+  return ((await res.json()) as { versions: HistoryItem[] }).versions;
+}

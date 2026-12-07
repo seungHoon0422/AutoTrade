@@ -93,6 +93,10 @@ export default function SimulationPage() {
       setRun(next);
       setRunState("idle");
       loadWaiting(); // 실행 직후 서버가 제안을 만들고 자동 적용했을 수 있다 (D51·D57)
+      // 자동 적용이면 지금 규칙이 바뀐다: "규칙이 바뀌었어요" 줄 판단용. 실패하면 앞 값 그대로
+      getAgent()
+        .then((a) => alive.current && a && setAgent(a))
+        .catch(() => undefined);
     } catch (e) {
       if (alive.current) setRunState(e instanceof PricesUnavailableError ? "pricesFailed" : "serverFailed");
     } finally {
@@ -141,12 +145,41 @@ export default function SimulationPage() {
         : autoAppliedTo(latestProposal, { runId: run.id })
           ? PROPOSAL_TEXT.autoAppliedLink
           : null;
+      // 승인이나 자동 적용으로 규칙이 바뀐 뒤 아직 안 돌렸으면 한 줄 + "돌려 보기" (S6a, 같으면 없음)
+      let rerun = null;
+      if (run.harness_version !== agent.version) {
+        let slot;
+        if (runState === "running") {
+          slot = (
+            <p className="agent-muted" aria-live="polite">
+              {TEXT.running}
+            </p>
+          );
+        } else if (runState === "pricesFailed" || runState === "serverFailed") {
+          slot = (
+            <ErrorLine
+              message={runState === "pricesFailed" ? TEXT.pricesFailed : TEXT.error}
+              retryLabel={TEXT.retry}
+              onRetry={start}
+            />
+          );
+        } else {
+          slot = <Button onClick={start}>{TEXT.rerun}</Button>;
+        }
+        rerun = (
+          <div className="sim-rerun">
+            <p className="agent-note">{TEXT.ruleChanged}</p>
+            <div className="sim-rerun-slot">{slot}</div>
+          </div>
+        );
+      }
       body = (
         <>
           <p className="result-time">
             <time dateTime={run.created_at}>{formatLocal(run.created_at)}</time>
             {TEXT.ranSuffix}
           </p>
+          {rerun}
           <section className="sim-section">
             {heading}
             <SimResult run={run} />

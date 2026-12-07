@@ -67,6 +67,9 @@
   --prop-num-w: 112px; /* 변경 제안 표: 숫자 열 (데스크톱) */
   --prop-num-w-sm: 80px; /* 변경 제안 표: 숫자 열 (767px 이하) */
   --prop-compare-w: 200px; /* 변경 제안 결과 줄: 한 칸 폭 (데스크톱) */
+  --hist-date-w: 72px; /* 변경 이력 목록: 날짜 열 */
+  --hist-who-w: 144px; /* 변경 이력 목록: 누가 열 */
+  --hist-amount-w: 112px; /* 변경 이력 목록: 금액 열 */
   --switch-w: 44px; /* 스위치 트랙 폭 */
   --switch-h: 24px; /* 스위치 트랙 높이 */
   --switch-knob: 20px; /* 스위치 손잡이 지름 */

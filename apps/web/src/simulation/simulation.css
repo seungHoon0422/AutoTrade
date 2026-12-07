@@ -97,3 +97,20 @@
   white-space: nowrap;
   border: 0;
 }
+
+/* 규칙이 바뀐 뒤 아직 안 돌렸을 때 (S6a): 시각 줄 아래 16, 한 줄 + 버튼 자리 */
+.sim-rerun {
+  margin-top: var(--sp-4);
+}
+
+.sim-rerun-slot {
+  display: flex;
+  align-items: center;
+  min-height: var(--control-h);
+  margin-top: var(--sp-3);
+}
+
+.sim-rerun-slot .error-line,
+.sim-rerun-slot .agent-muted {
+  margin: 0;
+}

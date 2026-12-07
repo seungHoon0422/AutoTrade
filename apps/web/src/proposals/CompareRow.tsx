@@ -6,7 +6,7 @@ import { capitalOf, shortfall } from "./compare";
 import { TEXT } from "./proposalText";
 
 /** 한 칸: 열 제목, 최종 금액, 손익(원, %). 두 칸 글자 크기·굵기·색이 같다. 색은 손익 숫자에만 (S5b.design 2절) */
-function Cell({ label, summary }: { label: string; summary: Summary }) {
+export function Cell({ label, summary }: { label: string; summary: Summary }) {
   const id = useId();
   const { final_krw, pnl_krw, pnl_pct } = summary;
   const tone = pnl_krw > 0 ? "prop-compare-pnl sim-up" : pnl_krw < 0 ? "prop-compare-pnl sim-down" : "prop-compare-pnl";

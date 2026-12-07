@@ -2,6 +2,7 @@
 
 append()는 호출하는 쪽 트랜잭션 안에서 부른다. 기존 행은 UPDATE·DELETE 없음, 지금 버전 = 최대 version.
 INSERT INTO harness_versions는 routes.py(진단 v1)와 이 파일뿐 (테스트로 강제).
+S6a history(): 이력 읽기.
 """
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ import json
 import sqlite3
 from typing import Any
 
+from . import harness_builder
 from .db import utc_now
 
 
@@ -76,3 +78,62 @@ def _expire_open(
             """,
             (row["id"], detail, utc_now()),
         )
+
+
+def history(conn: sqlite3.Connection, user_id: int) -> list[dict[str, Any]]:
+    """변경 이력 (S6a, arch 6절 HistoryItem). 최신순, 에이전트 없으면 []. 읽기만.
+
+    한 줄 = 버전 1개. 거절·보류·만료 제안은 규칙을 바꾸지 않아 줄이 없다.
+    "proposal_id"는 부르는 쪽(routes)이 제안 응답으로 바꾼다 (versions는 proposals를 import하지 않는다).
+    """
+    rows = conn.execute(
+        """
+        SELECT id, version, parent_id, source, files, meta, created_at FROM harness_versions
+        WHERE user_id = ? ORDER BY version DESC
+        """,
+        (user_id,),
+    ).fetchall()
+    kv_by_id = {r["id"]: harness_builder.key_values(json.loads(r["files"])) for r in rows}
+    items: list[dict[str, Any]] = []
+    for r in rows:
+        meta = json.loads(r["meta"])
+        kv = kv_by_id[r["id"]]
+        parent = kv_by_id.get(r["parent_id"]) if r["parent_id"] is not None else None
+        items.append({
+            "version": r["version"],
+            "created_at": r["created_at"],
+            "source": r["source"],
+            "by": meta.get("by"),  # onboarding = None
+            # 무엇이 바뀌었나 = 부모와 key_values 비교 (D54). 진단 = []
+            "changes": [] if parent is None else [
+                {"key": k, "from": parent[k], "to": kv[k]}
+                for k in harness_builder.KEY_VALUE_KEYS if parent[k] != kv[k]
+            ],
+            "key_values": kv,
+            "rollback_to": meta.get("rollback_to"),
+            "proposal_id": meta.get("proposal_id"),
+            "after": _after(conn, user_id, r["id"]),
+        })
+    return items
+
+
+def _after(conn: sqlite3.Connection, user_id: int, version_id: int) -> dict[str, Any] | None:
+    """이 버전으로 돌린 가장 최근 모의매매 (kind='backtest'만, 검증 실행 제외). 없으면 None."""
+    row = conn.execute(
+        """
+        SELECT id, inputs, summary FROM runs
+        WHERE user_id = ? AND harness_version_id = ? AND kind = 'backtest'
+        ORDER BY id DESC LIMIT 1
+        """,
+        (user_id, version_id),
+    ).fetchone()
+    if row is None:
+        return None
+    summary = json.loads(row["summary"])
+    return {
+        "run_id": row["id"],
+        "final_krw": summary["final_krw"],
+        "pnl_krw": summary["pnl_krw"],
+        "pnl_pct": summary["pnl_pct"],
+        "period_start": json.loads(row["inputs"])["period"]["start"],
+    }

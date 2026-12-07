@@ -9,7 +9,6 @@ export const MENU: readonly MenuItem[] = [
   { label: "내 에이전트", path: "/agent" },
   { label: "모의매매", path: "/simulation" },
   { label: "판단 기록", path: "/decisions" },
-  { label: "버전", path: "/versions" },
 ];
 
 export const DEFAULT_PATH = MENU[0].path;

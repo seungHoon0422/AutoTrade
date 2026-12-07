@@ -18,6 +18,7 @@ import AutoApplyRow from "./AutoApplyRow";
 import MoneyBlock from "./MoneyBlock";
 import RawFiles from "./RawFiles";
 import { TEXT } from "./agentText";
+import { HISTORY_PATH, TEXT as HISTORY_TEXT } from "./historyText";
 import { computeMoney, DEFAULT_AMOUNT_MAN, WON_PER_MAN, type Money } from "./money";
 import "../components/Button.css";
 import "../onboarding/onboarding.css"; // .result-time, .basis-table
@@ -176,6 +177,11 @@ export default function AgentPage() {
         <p className="result-time">
           <time dateTime={harness.created_at}>{formatLocal(harness.created_at)}</time>
           {TEXT.createdSuffix}
+        </p>
+        <p className="agent-history-row">
+          <Link to={HISTORY_PATH} className="btn btn--text btn--blue">
+            {HISTORY_TEXT.pageTitle}
+          </Link>
         </p>
         {link && (
           <p className="prop-waiting-row">

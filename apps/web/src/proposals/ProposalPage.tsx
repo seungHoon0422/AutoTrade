@@ -14,13 +14,12 @@ import {
   type KeyValueKey,
   type Proposal,
 } from "../api";
-import { TEXT as AGENT_TEXT } from "../agent/agentText";
-import { computeMoney, DEFAULT_AMOUNT_MAN, WON_PER_MAN, type Money } from "../agent/money";
 import Button from "../components/Button";
 import ErrorLine from "../components/ErrorLine";
 import Page from "../components/Page";
-import { formatDate, formatLocal, formatWon } from "../format";
+import { formatDate, formatLocal } from "../format";
 import { KEY_VALUES } from "../onboarding/onboardingText";
+import ChangeTable from "./ChangeTable";
 import CompareRow from "./CompareRow";
 import { TEXT } from "./proposalText";
 import "../components/Button.css";
@@ -45,63 +44,8 @@ type ActionState =
   | "rejectFailed";
 type Focus = "result" | "done" | null;
 
-/** 바뀌는 키 → 금액 행이 쓰는 칸 (S2 EDITABLE_ROWS.amount와 같은 짝) */
-const AMOUNT_OF: Record<KeyValueKey, keyof Money> = {
-  position_size_pct: "buy",
-  max_positions: "invest",
-  stop_loss_pct: "stop",
-};
-
 function kvOf(key: KeyValueKey) {
   return KEY_VALUES.find((kv) => kv.key === key);
-}
-
-function ChangeTable({ proposal, agent, approved }: { proposal: Proposal; agent: Agent; approved: boolean }) {
-  const { key, from, to } = proposal.change;
-  const kv = kvOf(key);
-  const base = DEFAULT_AMOUNT_MAN * WON_PER_MAN;
-  // 지금 버전 값에서 바뀌는 키만 지금 값 / 바꿀 값으로 (S2 computeMoney 그대로)
-  const now = computeMoney(base, { ...agent.key_values, [key]: from });
-  const next = computeMoney(base, { ...agent.key_values, [key]: to });
-  const amount = AMOUNT_OF[key];
-  const unit = kv?.unit ?? "";
-
-  return (
-    <table className="basis-table prop-table">
-      <caption className="sim-sr">{TEXT.caption[key]}</caption>
-      <thead>
-        <tr>
-          <td />
-          <th scope="col">{approved ? TEXT.colBefore : TEXT.colNow}</th>
-          <th scope="col">{approved ? TEXT.colAfter : TEXT.colNext}</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <th scope="row">
-            {kv?.label ?? key}
-            <span className="basis-source">{kv?.sub}</span>
-          </th>
-          <td className="prop-now">
-            {from}
-            {unit}
-          </td>
-          <td className="prop-next">
-            {to}
-            {unit}
-          </td>
-        </tr>
-        <tr>
-          <th scope="row">
-            {AGENT_TEXT.colAmount(formatWon(base))}
-            <span className="basis-source">{AGENT_TEXT.rowSub[key]}</span>
-          </th>
-          <td className="prop-now">{formatWon(now[amount])}</td>
-          <td className="prop-next">{formatWon(next[amount])}</td>
-        </tr>
-      </tbody>
-    </table>
-  );
 }
 
 function stepText(proposal: Proposal, kind: "checked" | "found"): string {
@@ -371,7 +315,7 @@ export default function ProposalPage() {
           <div className="prop-row">
             <dt>{TEXT.rowSo}</dt>
             <dd>
-              <ChangeTable proposal={proposal} agent={agent} approved={approved} />
+              <ChangeTable change={proposal.change} keyValues={agent.key_values} approved={approved} />
             </dd>
           </div>
           <div className="prop-row">

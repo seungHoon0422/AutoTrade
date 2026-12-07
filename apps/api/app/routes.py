@@ -1,6 +1,6 @@
 """API: POST /api/onboarding, GET /api/agent, GET /api/agent/harness, POST /api/runs, GET /api/runs/latest,
 GET /api/runs/{id}, GET /api/proposals/latest, POST /api/proposals/{id}/reject·/validate·/approve,
-PUT /api/settings/auto-apply (D11·D12·D13·D16~D19·D21·D32·D39·D42·D51·D53·D54·D55·D56·D62·D63)."""
+PUT /api/settings/auto-apply, GET /api/agent/history (D11·D12·D13·D16~D19·D21·D32·D39·D42·D51·D53·D54·D55·D56·D62·D63)."""
 from __future__ import annotations
 
 import json
@@ -11,7 +11,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, StrictBool
 
-from . import backtest, guardrails, harness_builder, prices, proposals, runs, user_settings
+from . import backtest, guardrails, harness_builder, prices, proposals, runs, user_settings, versions
 from .db import LOCAL_USER_ID, connect, utc_now
 
 router = APIRouter(prefix="/api")
@@ -92,6 +92,22 @@ def get_harness(user_id: int = Depends(current_user_id)) -> dict[str, Any]:
     if harness is not None:
         harness["locked"] = guardrails.locked()  # guardrails/defaults.yaml 읽기 전용
     return {"harness": harness, "settings": {"auto_apply": auto_apply}}
+
+
+@router.get("/agent/history")
+def get_history(user_id: int = Depends(current_user_id)) -> dict[str, Any]:
+    """변경 이력: 규칙이 실제로 바뀐 버전만 최신순. 에이전트 없으면 [] (S6a, D56). 읽기만."""
+    conn = connect()
+    try:
+        items = versions.history(conn, user_id)
+        for item in items:
+            proposal_id = item.pop("proposal_id")
+            item["proposal"] = (
+                None if proposal_id is None else proposals.for_history(conn, user_id, proposal_id)
+            )
+        return {"versions": items}
+    finally:
+        conn.close()
 
 
 class AutoApplyIn(BaseModel):

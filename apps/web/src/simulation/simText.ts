@@ -13,6 +13,9 @@ export const TEXT = {
   start: "시작",
   running: "시세를 받고 있어요",
   pricesFailed: "시세를 받지 못했어요.",
+  /** 최근 결과의 규칙이 지금 규칙과 다를 때 (S6a 흐름 보완) */
+  ruleChanged: "규칙이 바뀌었어요. 바뀐 규칙으로는 아직 돌리지 않았어요.",
+  rerun: "돌려 보기",
 
   ranSuffix: "에 돌렸어요",
   srUp: (won: string, pct: string) => `${won}, ${pct} 늘었어요`,

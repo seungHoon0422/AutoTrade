@@ -255,6 +255,15 @@ def latest(conn: sqlite3.Connection, user_id: int) -> dict[str, Any] | None:
     return _get(conn, "p.user_id = ? ORDER BY p.id DESC LIMIT 1", (user_id,))
 
 
+HISTORY_KEYS = ("id", "problem", "steps", "evidence", "validation")
+
+
+def for_history(conn: sqlite3.Connection, user_id: int, proposal_id: int) -> dict[str, Any] | None:
+    """변경 이력 한 줄의 제안 부분 (S6a, arch 6절 Pick). 없거나 남의 것이면 None."""
+    full = _get(conn, "p.id = ? AND p.user_id = ?", (proposal_id, user_id))
+    return None if full is None else {k: full[k] for k in HISTORY_KEYS}
+
+
 def reject(conn: sqlite3.Connection, user_id: int, proposal_id: int) -> dict[str, Any]:
     """열린 제안 → rejected (user). 규칙은 그대로. ProposalNotFound / NotOpen."""
     current = _get(conn, "p.id = ? AND p.user_id = ?", (proposal_id, user_id))

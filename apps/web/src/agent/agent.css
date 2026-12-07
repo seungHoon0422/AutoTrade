@@ -282,3 +282,8 @@
   line-height: var(--lh-13);
   color: var(--ink-500);
 }
+
+/* 시각 줄 아래 "변경 이력" 링크 (S6a.design 카드와 달리 8). 터치 높이 44는 .btn--text */
+.agent-history-row {
+  margin: var(--sp-1) 0 0;
+}

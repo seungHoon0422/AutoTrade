@@ -62,3 +62,9 @@ export function formatDate(iso: string, withYear = false): string {
   const [y, m, d] = iso.split("-").map(Number);
   return withYear ? `${y}년 ${m}월 ${d}일` : `${m}월 ${d}일`;
 }
+
+/** UTC ISO → 브라우저 로컬 날짜 "M월 D일" (변경 이력 목록) */
+export function formatLocalDay(iso: string): string {
+  const d = new Date(iso);
+  return `${d.getMonth() + 1}월 ${d.getDate()}일`;
+}
