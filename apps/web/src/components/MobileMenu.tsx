@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { NavLink, useLocation } from "react-router-dom";
-import { MENU } from "../menu";
+import { Link, useLocation } from "react-router-dom";
+import { isSelected, MENU } from "../menu";
 
 /** 767px 이하에서만 보이는 토글 메뉴. 패널은 헤더 바로 아래 전체 폭으로 펼친다. */
 export default function MobileMenu() {
@@ -43,14 +43,15 @@ export default function MobileMenu() {
       </button>
       <nav id="mobile-menu-panel" className="mobile-menu-panel" aria-label="주 메뉴" hidden={!open}>
         {MENU.map((item) => (
-          <NavLink
+          <Link
             key={item.path}
             to={item.path}
             className="mobile-menu-item"
+            aria-current={isSelected(item, pathname) ? "page" : undefined}
             onClick={() => setOpen(false)}
           >
             {item.label}
-          </NavLink>
+          </Link>
         ))}
       </nav>
     </div>

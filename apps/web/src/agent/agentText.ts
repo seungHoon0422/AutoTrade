@@ -1,4 +1,4 @@
-/** 내 에이전트 화면 문구 전부 + 원문 이름·순서 (docs/steps/S2.design.md 5절). */
+/** 내 에이전트 화면 문구 전부 (docs/steps/S2.design.md 5절). 원문 보기는 뺐다 (D78). */
 
 export const TEXT = {
   pageTitle: "내 에이전트",
@@ -58,17 +58,4 @@ export const TEXT = {
   },
   lossLimitLabel: "손실 한도",
   lossLimitNone: "아직 없어요",
-
-  // 원문
-  rawShow: "원문 보기",
-  rawHide: "원문 접기",
-  rawLabel: (name: string) => `${name} 원문`,
 } as const;
-
-/** 원문 표시 이름과 순서. 목록에 없는 키는 키 그대로, 받은 순서대로 뒤에 붙인다. */
-export const RAW_FILES: readonly { key: string; name: string }[] = [
-  { key: "strategy.yaml", name: "전략" },
-  { key: "workflow.yaml", name: "일하는 순서" },
-  { key: "tools.yaml", name: "도구" },
-  { key: "prompts/system.md", name: "기본 지침" },
-];

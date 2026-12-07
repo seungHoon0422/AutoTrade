@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { getAgent, postOnboarding, type Agent, type Profile } from "../api";
+import { getAgent, getLatestRun, postOnboarding, type Agent, type Profile } from "../api";
 import Button from "../components/Button";
 import ChoiceList from "../components/ChoiceList";
 import ErrorLine from "../components/ErrorLine";
@@ -16,6 +16,13 @@ const LOADING_DELAY_MS = 300;
 
 type Phase = "loading" | "error" | "question" | "result";
 
+/** 아직 한 번도 안 돌렸나. 부가 정보라 실패하면 false(버튼만 숨김) */
+function noRunYet(): Promise<boolean> {
+  return getLatestRun()
+    .then((r) => r.run === null)
+    .catch(() => false);
+}
+
 export default function OnboardingPage() {
   usePageTitle(TEXT.pageTitle);
 
@@ -27,6 +34,8 @@ export default function OnboardingPage() {
   const [submitting, setSubmitting] = useState(false);
   const [postError, setPostError] = useState(false);
   const [agent, setAgent] = useState<Agent | null>(null);
+  /** 아직 한 번도 안 돌렸나: "돌려 보기" 판단용. 부가 정보라 실패하면 버튼만 숨긴다 */
+  const [firstRun, setFirstRun] = useState(false);
 
   const alive = useRef(true);
   const advancing = useRef(false);
@@ -35,9 +44,11 @@ export default function OnboardingPage() {
 
   const load = useCallback(async () => {
     try {
-      const current = await getAgent();
+      // 결과를 보이기 전에 함께 받아 버튼이 늦게 끼어들지 않게
+      const [current, none] = await Promise.all([getAgent(), noRunYet()]);
       if (!alive.current) return;
       if (current) {
+        setFirstRun(none);
         setAgent(current);
         setPhase("result");
       } else {
@@ -93,6 +104,9 @@ export default function OnboardingPage() {
     try {
       const created = await postOnboarding({ experience, risk, market });
       if (!alive.current) return;
+      const none = await noRunYet();
+      if (!alive.current) return;
+      setFirstRun(none);
       setAgent(created);
       setPhase("result");
     } catch {
@@ -133,7 +147,7 @@ export default function OnboardingPage() {
     return (
       <div className="onb-col onb-col--result">
         <Page title={TEXT.pageTitle} heading={TEXT.resultHeading} focusKey="result">
-          <AgentResult agent={agent} />
+          <AgentResult agent={agent} firstRun={firstRun} />
         </Page>
       </div>
     );

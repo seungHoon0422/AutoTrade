@@ -1,0 +1,44 @@
+/* 하위 탭 — 헤더 탭과 같은 선택 표시를 작게. h1 아래 8, 아래 선 열 전체, 그 아래 32 */
+.sub-tabs {
+  display: flex;
+  column-gap: var(--sp-6);
+  margin: var(--sp-2) 0 var(--sp-8);
+  border-bottom: var(--border);
+}
+
+.sub-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  font-weight: var(--fw-500);
+  color: var(--ink-500);
+  white-space: nowrap;
+  transition: color var(--dur-fast);
+}
+
+.sub-tab:hover {
+  color: var(--ink-900);
+}
+
+.sub-tab[aria-current="page"] {
+  color: var(--blue-600);
+}
+
+/* 선택 막대: 글자 폭, 아래 선 위에 겹침 */
+.sub-tab[aria-current="page"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(-1 * var(--border-w));
+  height: var(--border-w-strong);
+  background: var(--blue-600);
+}
+
+/* 탭 아래 첫 요소는 위 여백을 탭이 맡는다 */
+.page > .sub-tabs + * {
+  margin-top: 0;
+}

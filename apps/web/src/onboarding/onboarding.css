@@ -256,8 +256,18 @@
 }
 
 /* 결과: 내 에이전트 보기 */
+/* 다음 행동: 주 버튼(첫 실행 전만) + 링크. 375에선 버튼이 한 줄을 다 쓰고 링크는 아래 */
+.result-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--sp-6);
+  row-gap: var(--sp-4);
+  margin-top: var(--sp-8);
+}
+
 .result-link {
-  margin: var(--sp-8) 0 0;
+  margin: 0;
 }
 
 .result-link a {

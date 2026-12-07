@@ -5,6 +5,7 @@ import {
   ConditionsChangedError,
   getAgent,
   getLatestProposal,
+  getLatestRun,
   isOpen,
   NotOpenError,
   PricesUnavailableError,
@@ -19,6 +20,7 @@ import ErrorLine from "../components/ErrorLine";
 import Page from "../components/Page";
 import { formatDate, formatLocal } from "../format";
 import { KEY_VALUES } from "../onboarding/onboardingText";
+import { RUN_NOW_PATH } from "../simulation/simText";
 import ChangeTable from "./ChangeTable";
 import CompareRow from "./CompareRow";
 import { TEXT } from "./proposalText";
@@ -58,6 +60,8 @@ export default function ProposalPage() {
   const [retrying, setRetrying] = useState(false);
   const [agent, setAgent] = useState<Agent | null>(null);
   const [proposal, setProposal] = useState<Proposal | null>(null);
+  /** 최근 실행의 규칙 번호(실행 없음 null). "돌려 보기" 판단용. 부가 정보라 모르면(undefined) 링크만 숨긴다 */
+  const [ranVersion, setRanVersion] = useState<number | null | undefined>(undefined);
   const [action, setAction] = useState<ActionState>("idle");
   /** 검증 응답 409 conditions_changed: 같은 화면에선 "검증"을 다시 보이지 않는다 */
   const [conditionsChanged, setConditionsChanged] = useState(false);
@@ -84,6 +88,9 @@ export default function ProposalPage() {
     alive.current = true;
     const timer = setTimeout(() => setShowLoading(true), LOADING_DELAY_MS);
     void load();
+    getLatestRun()
+      .then((r) => alive.current && setRanVersion(r.run?.harness_version ?? null))
+      .catch(() => alive.current && setRanVersion(undefined));
     return () => {
       alive.current = false;
       clearTimeout(timer);
@@ -196,7 +203,7 @@ export default function ProposalPage() {
     body = (
       <>
         <p className="agent-status agent-muted">{TEXT.none}</p>
-        <Link to="/simulation" className="btn btn--primary agent-start">
+        <Link to={RUN_NOW_PATH} className="btn btn--primary agent-start">
           {TEXT.goSimulation}
         </Link>
       </>
@@ -278,6 +285,14 @@ export default function ProposalPage() {
             <p ref={doneRef} className="prop-done" role="status" tabIndex={-1}>
               {done}
             </p>
+            {/* 규칙이 바뀐 뒤 지금 규칙으로 아직 안 돌렸으면 다음 행동 (S8 흐름 다듬기) */}
+            {(proposal.status === "approved" || proposal.status === "auto_applied") &&
+              ranVersion !== undefined &&
+              ranVersion !== agent.version && (
+                <Link to={RUN_NOW_PATH} className="btn btn--text btn--blue">
+                  {TEXT.goSimulation}
+                </Link>
+              )}
             <Link to="/agent" className="btn btn--text btn--blue">
               {TEXT.agentLink}
             </Link>

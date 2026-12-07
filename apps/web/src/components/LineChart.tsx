@@ -12,7 +12,7 @@ interface LineChartProps {
   baseline?: number | null;
   /** svg aria-label. 안쪽 요소는 화면 읽기에서 숨긴다 */
   label: string;
-  /** 올려 보기: 가장 가까운 점의 순번, 손을 떼면 null */
+  /** 올려 보기: 가장 가까운 점의 순번, 손을 떼면 null. 안 넘기면 올려 보기 없음(홈 작은 그래프) */
   onPoint?: (index: number | null) => void;
 }
 
@@ -60,7 +60,7 @@ export default function LineChart({ values, tone, baseline = null, label, onPoin
   }
 
   function pick(e: PointerEvent<SVGSVGElement>) {
-    if (n === 0 || w === 0) return;
+    if (!onPoint || n === 0 || w === 0) return;
     const r = e.currentTarget.getBoundingClientRect();
     const ratio = Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1);
     const i = n > 1 ? Math.round(ratio * (n - 1)) : 0;

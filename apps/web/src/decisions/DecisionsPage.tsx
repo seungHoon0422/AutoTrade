@@ -3,9 +3,11 @@ import { Link, useSearchParams } from "react-router-dom";
 import { getAgent, getLatestRun, getRun, type Run } from "../api";
 import ErrorLine from "../components/ErrorLine";
 import Page from "../components/Page";
+import SubTabs, { SIMULATION_TABS } from "../components/SubTabs";
 import { formatLocal } from "../format";
 import DecisionList from "./DecisionList";
 import { parseIndex } from "./decisions";
+import { RUN_NOW_PATH } from "../simulation/simText";
 import { TEXT } from "./decisionText";
 import "../components/Button.css";
 import "../onboarding/onboarding.css"; // .result-time
@@ -107,7 +109,7 @@ export default function DecisionsPage() {
     body = (
       <>
         <p className="agent-status agent-muted">{TEXT.noRun}</p>
-        <Link to="/simulation" className="btn btn--primary agent-start">
+        <Link to={RUN_NOW_PATH} className="btn btn--primary agent-start">
           {TEXT.goSimulation}
         </Link>
       </>
@@ -134,7 +136,8 @@ export default function DecisionsPage() {
 
   return (
     <div className="agent-col">
-      <Page title={TEXT.pageTitle} focusKey={phase}>
+      <Page title={TEXT.pageTitle} heading={TEXT.heading} focusKey={phase}>
+        <SubTabs label={TEXT.heading} items={SIMULATION_TABS} />
         {body}
       </Page>
     </div>

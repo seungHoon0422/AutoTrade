@@ -427,3 +427,24 @@ export async function getStock(market: Market, code: string, range: ChartRange):
   }
   throw new Error(`GET /api/stocks/${market}/${code} ${res.status}`);
 }
+
+/** 홈 (S8, D41): 읽기 API 하나. 모양은 각 API 응답 그대로. 에이전트 없으면 agent null, 나머지 null.
+ * equity·proposal·last_change는 부가 정보라 서버에서 실패하면 그 키만 null */
+export interface Home {
+  agent: Agent | null;
+  settings: Settings;
+  run: Run | null;
+  conditions: Conditions | null;
+  /** run의 날마다 자산 [[날짜, 원], ...] 저장값 그대로 */
+  equity: [string, number][] | null;
+  proposal: Proposal | null;
+  /** 지금 버전의 이력 한 줄 (진단뿐이면 null) */
+  last_change: Pick<HistoryItem, "version" | "created_at" | "source" | "by" | "changes" | "rollback_to"> | null;
+}
+
+/** 홈. 오류 규칙은 getAgent와 같다. */
+export async function getHome(): Promise<Home> {
+  const res = await request("/api/home");
+  if (!res.ok) throw new Error(`GET /api/home ${res.status}`);
+  return (await res.json()) as Home;
+}

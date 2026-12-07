@@ -15,6 +15,8 @@ export const TEXT = {
   basisHeaders: { base: "기본", adj: "조정", result: "결과" },
   none: "—",
   agentLink: "내 에이전트 보기",
+  /** 첫 실행 전에만 (S8 흐름 다듬기) */
+  run: "돌려 보기",
   changedSince: "그 뒤에 바뀐 규칙은 내 에이전트에서 볼 수 있어요.",
 } as const;
 

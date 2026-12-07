@@ -1,7 +1,7 @@
 """API: POST /api/onboarding, GET /api/agent, GET /api/agent/harness, POST /api/runs, GET /api/runs/latest,
 GET /api/runs/{id}, GET /api/proposals/latest, POST /api/proposals/{id}/reject·/validate·/approve,
 PUT /api/settings/auto-apply, GET /api/agent/history, POST /api/agent/rollback,
-GET /api/stocks/search, GET /api/stocks/{market}/{code} (D8·D11·D12·D13·D16~D19·D21·D32·D39·D42·D51·D53·D54·D55·D56·D62·D63·D69·D70)."""
+GET /api/stocks/search, GET /api/stocks/{market}/{code}, GET /api/home (D8·D11·D12·D13·D16~D19·D21·D32·D39·D42·D51·D53·D54·D55·D56·D62·D63·D69·D70·D41)."""
 from __future__ import annotations
 
 import json
@@ -78,6 +78,53 @@ def get_agent(user_id: int = Depends(current_user_id)) -> dict[str, Any]:
     conn = connect()
     try:
         return {"agent": _current_agent(conn, user_id)}
+    finally:
+        conn.close()
+
+
+LAST_CHANGE_KEYS = ("version", "created_at", "source", "by", "changes", "rollback_to")
+
+
+def _optional(name: str, fn: Any) -> Any:
+    """홈의 부가 정보: 예외면 그 키만 null + log (D56·D75와 같은 이유)."""
+    try:
+        return fn()
+    except Exception:
+        log.exception("home %s failed", name)
+        return None
+
+
+def _last_change(conn: sqlite3.Connection, user_id: int) -> dict[str, Any] | None:
+    """지금 버전의 이력 한 줄에서 홈에 쓰는 키만. 진단뿐이면 None."""
+    items = versions.history(conn, user_id)
+    if not items or items[0]["source"] == "onboarding":
+        return None
+    return {k: items[0][k] for k in LAST_CHANGE_KEYS}
+
+
+@router.get("/home")
+def get_home(user_id: int = Depends(current_user_id)) -> dict[str, Any]:
+    """홈 = 읽기 API 하나 (S8, D41). 기존 조회 함수 재사용, 쓰기 없음.
+    agent·settings·run·conditions 예외 → 500. equity·proposal·last_change 예외 → 그 키만 null."""
+    conn = connect()
+    try:
+        agent = _current_agent(conn, user_id)
+        if agent is None:
+            return {"agent": None, "settings": {"auto_apply": False}, "run": None, "conditions": None,
+                    "equity": None, "proposal": None, "last_change": None}
+        auto_apply = user_settings.auto_apply_enabled(conn, user_id)
+        run = runs.latest(conn, user_id)
+        conditions = guardrails.backtest()
+        equity = None if run is None else _optional("equity", lambda: runs.equity_of(conn, user_id, run["id"]))
+        return {
+            "agent": agent,
+            "settings": {"auto_apply": auto_apply},
+            "run": run,
+            "conditions": conditions,
+            "equity": equity,
+            "proposal": _optional("proposal", lambda: proposals.latest(conn, user_id)),
+            "last_change": _optional("last_change", lambda: _last_change(conn, user_id)),
+        }
     finally:
         conn.close()
 

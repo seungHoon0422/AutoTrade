@@ -16,7 +16,6 @@ import { KEY_VALUES } from "../onboarding/onboardingText";
 import { PROPOSALS_PATH, TEXT as PROPOSAL_TEXT } from "../proposals/proposalText";
 import AutoApplyRow from "./AutoApplyRow";
 import MoneyBlock from "./MoneyBlock";
-import RawFiles from "./RawFiles";
 import { TEXT } from "./agentText";
 import { HISTORY_PATH, TEXT as HISTORY_TEXT } from "./historyText";
 import { computeMoney, DEFAULT_AMOUNT_MAN, WON_PER_MAN, type Money } from "./money";
@@ -109,7 +108,7 @@ export default function AgentPage() {
   const [latest, setLatest] = useState<Proposal | null>(null);
   const alive = useRef(true);
 
-  // 요청 하나: GET /api/agent/harness 에 key_values·locked·files·settings가 다 있다 (D19·D21·D55)
+  // 요청 하나: GET /api/agent/harness 에 key_values·locked·settings가 다 있다 (D19·D21·D55). files(원문)는 화면에 쓰지 않는다 (D78)
   const load = useCallback(async () => {
     try {
       const { harness: current, settings } = await getHarness();
@@ -211,7 +210,6 @@ export default function AgentPage() {
           <p className="agent-note">{TEXT.lockedNote}</p>
           <LockedTable locked={harness.locked} />
         </section>
-        <RawFiles files={harness.files} />
       </>
     );
   }

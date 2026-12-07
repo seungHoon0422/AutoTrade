@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   autoAppliedTo,
   getAgent,
@@ -16,6 +16,7 @@ import {
 import Button from "../components/Button";
 import ErrorLine from "../components/ErrorLine";
 import Page from "../components/Page";
+import SubTabs, { SIMULATION_TABS } from "../components/SubTabs";
 import { formatLocal, formatWon } from "../format";
 import { TEXT as PROPOSAL_TEXT } from "../proposals/proposalText";
 import SimDetails from "./SimDetails";
@@ -45,6 +46,9 @@ export default function SimulationPage() {
   const [latestProposal, setLatestProposal] = useState<Proposal | null>(null);
   const busy = useRef(false); // 두 번 눌러도 실행 1회
   const alive = useRef(true);
+  /** ?start=1 로 들어왔으면 불러온 뒤 한 번 돌린다. ref라 StrictMode 두 번 실행에도 1회 */
+  const [searchParams, setSearchParams] = useSearchParams();
+  const autoStart = useRef(searchParams.get("start") === "1");
 
   // 요청 두 개를 함께: 에이전트 유무·경험 + 최근 실행·평가 조건
   const load = useCallback(async () => {
@@ -76,6 +80,26 @@ export default function SimulationPage() {
       clearTimeout(timer);
     };
   }, [load, loadWaiting]);
+
+  // 주소의 start는 바로 지운다(replace): 뒤로 가기·새로 고침에 다시 돌지 않게
+  useEffect(() => {
+    if (!searchParams.has("start")) return;
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("start");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [searchParams, setSearchParams]);
+
+  // 불러온 뒤 한 번: 지금 규칙으로 돌린 결과가 이미 있으면 돌리지 않는다(중복 실행 방지)
+  useEffect(() => {
+    if (phase !== "ready" || !agent || !autoStart.current) return;
+    autoStart.current = false;
+    if (!run || run.harness_version !== agent.version) void start();
+  });
 
   async function retryLoad() {
     setRetrying(true);
@@ -224,6 +248,7 @@ export default function SimulationPage() {
   return (
     <div className="agent-col">
       <Page title={TEXT.pageTitle} focusKey={focusKey}>
+        <SubTabs label={TEXT.pageTitle} items={SIMULATION_TABS} />
         {body}
       </Page>
     </div>

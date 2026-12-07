@@ -1,4 +1,4 @@
-/** 모의매매 화면 문구 전부 (docs/steps/S3a.design.md 6절, 판단 기록 링크는 S4.design.md 5절). "다시 시작"은 S3a에서 뺐다(확정 섹션). */
+/** 모의매매 화면 문구 전부 (docs/steps/S3a.design.md 6절. 본문 판단 기록 링크는 S8 하위 탭으로 대신). "다시 시작"은 S3a에서 뺐다(확정 섹션). */
 
 export const TEXT = {
   pageTitle: "모의매매",
@@ -33,5 +33,7 @@ export const TEXT = {
   ruleBuyAll: (date: string, pct: number) => `${date}에 종목마다 맡긴 돈의 ${pct}%씩 샀어요.`,
   ruleStop: (pct: number) => `산 값보다 ${pct}% 내리면 팔고, 다시 사지 않았어요.`,
   locked: "기간과 맡긴 돈은 에이전트가 바꿀 수 없어요.",
-  decisionsLink: "판단 기록 보기",
 } as const;
+
+/** 들어오자마자 한 번 돌리는 주소. 지금 규칙으로 돌린 결과가 있으면 돌리지 않는다 (S8 흐름 다듬기) */
+export const RUN_NOW_PATH = "/simulation?start=1";

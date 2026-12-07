@@ -1,0 +1,167 @@
+/* 홈 (S8.design). 상자 없이 여백과 선으로 덩어리를 나눈다. 색·간격·글꼴은 토큰만 */
+
+.home {
+  padding-bottom: var(--sp-14);
+}
+
+/* 덩어리 사이 48 */
+.home-block {
+  margin: 0;
+}
+
+.home-block + .home-block {
+  margin-top: var(--sp-12);
+}
+
+/* 제안 줄: 문장 + "보기" */
+.home-proposal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--sp-4);
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  color: var(--ink-900);
+  word-break: keep-all;
+}
+
+/* 덩어리 제목 = 이름이자 입구 */
+.home-h2 {
+  display: flex;
+  align-items: center;
+  min-height: var(--sp-6);
+  margin: 0;
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  font-weight: var(--fw-600);
+}
+
+/* 보이는 글자 크기는 그대로, 누르는 높이만 최소 44 (위아래 음수 margin으로 줄 간격 유지) */
+.home-h2 a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  margin: calc((var(--sp-6) - var(--touch-min)) / 2) 0;
+  color: var(--blue-600);
+}
+
+.home-h2 a:hover,
+.home-h2 a:active {
+  color: var(--blue-700);
+}
+
+/* 모의매매 */
+.home-lead {
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  color: var(--ink-500);
+  word-break: keep-all;
+}
+
+.home-big {
+  margin-top: var(--sp-1);
+}
+
+.home-rerun {
+  margin-top: var(--sp-2);
+}
+
+/* 규칙 바뀜 줄 아래 머리: 숫자 덩어리와 떨어뜨린다 */
+.home-rerun + .home-lead {
+  margin-top: var(--sp-4);
+}
+
+.home-rerun .agent-note {
+  margin-top: 0;
+}
+
+.home-run {
+  margin-top: var(--sp-6);
+}
+
+.home-chart {
+  margin-top: var(--sp-4);
+}
+
+.home-chart .line-chart {
+  height: var(--home-chart-h);
+}
+
+/* 판단 기록: S4 줄 모양 그대로, 줄 = 링크 */
+.home-dec-list {
+  margin-top: var(--sp-2);
+}
+
+/* 내 에이전트: 5칸 같은 폭 */
+.home-kv {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  column-gap: var(--sp-4);
+  row-gap: var(--sp-4);
+  margin: var(--sp-2) 0 0;
+}
+
+.home-kv dt {
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--ink-500);
+}
+
+.home-kv dd {
+  margin: var(--sp-1) 0 0;
+  font-size: var(--fs-20);
+  line-height: var(--lh-20);
+  font-weight: var(--fw-600);
+  color: var(--ink-900);
+  font-variant-numeric: tabular-nums;
+}
+
+.home-auto {
+  margin: var(--sp-3) 0 0;
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--ink-500);
+}
+
+/* 최근 변경 한 줄: 위아래 선, 줄 = 링크 */
+.home-change {
+  margin-top: var(--sp-3);
+  border-top: var(--border);
+  border-bottom: var(--border);
+}
+
+.home-change-row {
+  display: flex;
+  align-items: center;
+  min-height: var(--control-h);
+  padding: var(--sp-3) 0;
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  color: var(--ink-900);
+  word-break: keep-all;
+  transition: background-color var(--dur-fast);
+}
+
+.home-change-row:hover {
+  background: var(--bg-sub);
+}
+
+/* 종목 검색 */
+.home-search {
+  margin-top: var(--sp-2);
+}
+
+@media (max-width: 767px) {
+  .home-block + .home-block {
+    margin-top: var(--sp-10);
+  }
+
+  .home-chart .line-chart {
+    height: var(--home-chart-h-sm);
+  }
+
+  .home-kv {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

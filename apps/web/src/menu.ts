@@ -1,15 +1,24 @@
-/** 주 메뉴 정의. 탭·모바일 메뉴·라우트가 이 배열 하나를 공유한다. */
+/** 주 메뉴 정의 (D40). 탭·모바일 메뉴가 이 배열과 선택 판단 하나를 공유한다. */
 export interface MenuItem {
   label: string;
   path: string;
+  /** 이 메뉴가 선택되는 경로 앞부분. "/"는 정확히 일치할 때만 */
+  match: readonly string[];
 }
 
 export const MENU: readonly MenuItem[] = [
-  { label: "성향 진단", path: "/onboarding" },
-  { label: "종목", path: "/stocks" }, // D40 목표 자리(홈 다음). 나머지 순서는 S8
-  { label: "내 에이전트", path: "/agent" },
-  { label: "모의매매", path: "/simulation" },
-  { label: "판단 기록", path: "/decisions" },
+  { label: "홈", path: "/", match: ["/"] },
+  { label: "종목", path: "/stocks", match: ["/stocks"] },
+  { label: "모의매매", path: "/simulation", match: ["/simulation", "/decisions"] },
+  { label: "내 에이전트", path: "/agent", match: ["/agent"] },
 ];
 
-export const DEFAULT_PATH = MENU[0].path;
+/** 모르는 주소는 여기로 */
+export const DEFAULT_PATH = "/";
+
+/** 이 메뉴가 지금 경로에서 선택 상태인가 (성향 진단 /onboarding은 어느 메뉴도 아님) */
+export function isSelected(item: MenuItem, pathname: string): boolean {
+  return item.match.some((p) =>
+    p === "/" ? pathname === "/" : pathname === p || pathname.startsWith(`${p}/`),
+  );
+}

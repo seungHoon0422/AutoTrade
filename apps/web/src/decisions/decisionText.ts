@@ -2,6 +2,8 @@
 
 export const TEXT = {
   pageTitle: "판단 기록",
+  /** h1: 판단 기록은 모의매매 안 하위 탭 (S8). 탭 제목은 pageTitle 그대로 */
+  heading: "모의매매",
   loading: "불러오고 있어요",
   error: "서버에 연결하지 못했어요.",
   retry: "다시 시도",

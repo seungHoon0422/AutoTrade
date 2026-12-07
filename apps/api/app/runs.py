@@ -155,6 +155,15 @@ def by_id(conn: sqlite3.Connection, user_id: int, run_id: int) -> dict[str, Any]
     return _get(conn, "r.id = ? AND r.user_id = ? AND r.kind = 'backtest'", (run_id, user_id))
 
 
+def equity_of(conn: sqlite3.Connection, user_id: int, run_id: int) -> list[list[Any]] | None:
+    """그 사용자의 그 모의매매 실행의 날마다 자산 [[date, krw], ...] 저장값 그대로 (S8 홈 그래프).
+    없거나 남의 것이거나 검증 실행이면 None. Run 응답은 넓히지 않는다."""
+    row = conn.execute(
+        "SELECT equity FROM runs WHERE id = ? AND user_id = ? AND kind = 'backtest'", (run_id, user_id)
+    ).fetchone()
+    return None if row is None else json.loads(row["equity"])
+
+
 def _get(conn: sqlite3.Connection, where: str, params: tuple) -> dict[str, Any] | None:
     row = conn.execute(
         f"""

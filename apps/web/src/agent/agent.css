@@ -173,50 +173,6 @@
   border-top: var(--border);
 }
 
-/* 원문: 위 40에 선, 그 아래 토글 */
-.agent-raw-section {
-  margin-top: var(--sp-10);
-  border-top: var(--border);
-}
-
-.agent-raw-list {
-  margin-top: var(--sp-2);
-}
-
-.agent-raw-file + .agent-raw-file {
-  margin-top: var(--sp-6);
-}
-
-.agent-raw-name {
-  margin: 0;
-  font-size: var(--fs-15);
-  line-height: var(--lh-15);
-  font-weight: var(--fw-600);
-  color: var(--ink-900);
-}
-
-/* 원문 상자: 저장 텍스트 그대로. 넘침은 상자 안에서만 */
-.agent-raw {
-  max-width: 100%;
-  min-width: 0;
-  margin: var(--sp-2) 0 0;
-  padding: var(--sp-4);
-  font-family: var(--font-mono);
-  font-size: var(--fs-13);
-  line-height: var(--lh-13);
-  color: var(--ink-900);
-  background: var(--bg-sub);
-  border-radius: var(--radius-sm);
-  tab-size: 2;
-  white-space: pre;
-  overflow-x: auto;
-}
-
-.agent-raw--wrap {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
 @media (max-width: 767px) {
   .agent-edit-field {
     flex: 1 1 auto;

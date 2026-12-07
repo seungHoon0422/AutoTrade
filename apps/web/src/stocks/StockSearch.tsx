@@ -21,6 +21,7 @@ export default function StockSearch({ autoFocus = false }: StockSearchProps) {
   const id = useId();
   const listId = `${id}-list`;
   const rootRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLElement | null>(null);
   const [q, setQ] = useState("");
   const [status, setStatus] = useState<Status>("idle");
   const [results, setResults] = useState<StockBasics[]>([]);
@@ -33,6 +34,11 @@ export default function StockSearch({ autoFocus = false }: StockSearchProps) {
   const inflight = useRef(false);
 
   useEffect(() => () => clearTimeout(timer.current), []);
+
+  /** 목록 자리(결과 ul 또는 빈·오류 div, 하나만 그려진다) */
+  const setList = (el: HTMLElement | null) => {
+    listRef.current = el;
+  };
 
   // 바깥을 누르면 닫는다
   useEffect(() => {
@@ -144,6 +150,11 @@ export default function StockSearch({ autoFocus = false }: StockSearchProps) {
   }
 
   const showList = open && status !== "idle";
+
+  // 목록이 열리거나 바뀌면 화면 안에 보이게(홈 맨 아래 검색). 이미 보이면 움직이지 않는다(nearest)
+  useEffect(() => {
+    if (showList) listRef.current?.scrollIntoView({ block: "nearest" });
+  }, [showList, status, results.length]);
   const activeId = showList && status === "results" && active >= 0 ? `${id}-opt-${active}` : undefined;
   const srText =
     status === "results" ? (results.length > 0 ? TEXT.found(results.length) : TEXT.noResults) : "";
@@ -176,7 +187,7 @@ export default function StockSearch({ autoFocus = false }: StockSearchProps) {
         {srText}
       </span>
       {showList && status === "results" && results.length > 0 && (
-        <ul id={listId} className="stock-search-list" role="listbox" aria-label={TEXT.listLabel}>
+        <ul ref={setList} id={listId} className="stock-search-list" role="listbox" aria-label={TEXT.listLabel}>
           {results.map((s, i) => (
             <li
               key={`${s.market}-${s.code}`}
@@ -199,7 +210,7 @@ export default function StockSearch({ autoFocus = false }: StockSearchProps) {
         </ul>
       )}
       {showList && !(status === "results" && results.length > 0) && (
-        <div id={listId} className="stock-search-list">
+        <div ref={setList} id={listId} className="stock-search-list">
           {status === "results" ? (
             <p className="stock-search-empty">{TEXT.noResults}</p>
           ) : (

@@ -18,6 +18,8 @@ interface PageProps {
   headingId?: string;
   /** 값이 바뀔 때마다(처음 포함) h1에 focus — 화면 읽기 프로그램용. 없으면 focus 이동 안 함 */
   focusKey?: string;
+  /** true면 h1을 화면 읽기에만 남긴다 (홈: 보이면 쓸모없는 첫 줄) */
+  headingHidden?: boolean;
   /** h1 위에 놓는 요소 (예: 진행 줄) */
   lead?: ReactNode;
   children?: ReactNode;
@@ -29,6 +31,7 @@ export default function Page({
   headingSize = "default",
   headingId,
   focusKey,
+  headingHidden = false,
   lead,
   children,
 }: PageProps) {
@@ -39,10 +42,11 @@ export default function Page({
     if (focusKey !== undefined) headingRef.current?.focus();
   }, [focusKey]);
 
-  const headingClass = headingSize === "question" ? "page-title page-title--question" : "page-title";
+  let headingClass = headingSize === "question" ? "page-title page-title--question" : "page-title";
+  if (headingHidden) headingClass += " page-title--hidden";
 
   return (
-    <div className="page">
+    <div className={headingHidden ? "page page--heading-hidden" : "page"}>
       {lead}
       <h1 ref={headingRef} id={headingId} className={headingClass} tabIndex={-1}>
         {heading ?? title}
