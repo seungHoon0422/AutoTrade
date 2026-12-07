@@ -1,4 +1,4 @@
-/** 변경 제안 화면 문구 전부 (docs/steps/S5a.design.md 6절).
+/** 변경 제안 화면 문구 전부 (docs/steps/S5a.design.md 6절, S5b.design.md 7절).
  * 확인한 것·찾은 것·기대·위험 문장은 서버가 만든 때 저장한 글자를 그대로 쓴다 (D50). */
 import type { KeyValueKey } from "../api";
 
@@ -22,6 +22,9 @@ export const TEXT = {
 
   colNow: "지금",
   colNext: "바꾸면",
+  /** 승인 뒤 그래서 표와 결과 줄 열 제목 */
+  colBefore: "바꾸기 전",
+  colAfter: "바꾼 뒤",
   caption: {
     position_size_pct: "1회 매수 비중을 바꾸면",
     max_positions: "최대 보유 종목을 바꾸면",
@@ -29,10 +32,26 @@ export const TEXT = {
   } satisfies Record<KeyValueKey, string>,
 
   reject: "거절",
-  rejectNote: "검증을 마쳐야 승인할 수 있어요.",
   rejectFailed: "거절하지 못했어요.",
   rejected: "거절했어요. 지금 규칙 그대로예요.",
   agentLink: "내 에이전트",
+
+  validate: "검증",
+  approve: "승인",
+  validateNote: (year: number) => `바꾼 규칙으로 ${year}년을 다시 계산해요.`,
+  validating: "시세를 받고 있어요",
+  pricesFailed: "시세를 받지 못했어요.",
+  validateFailed: "검증하지 못했어요.",
+  conditionsChanged: "계산 조건이 바뀌어서 비교할 수 없어요.",
+  approveFailed: "승인하지 못했어요.",
+  /** 설정 이름 셋 모두 받침으로 끝나 "이" */
+  approved: (label: string, value: string) => `승인했어요. 이제 ${label}이 ${value}예요.`,
+  expired: "규칙이 바뀌어서 더는 승인할 수 없어요.",
+
+  rowResult: "결과",
+  colCurrentRule: "지금 규칙이면",
+  colChanged: "바꾸면",
+  shortfall: (won: string) => `바꿨다면 ${won} 적었어요.`,
 
   /** 내 에이전트, 모의매매 화면의 링크 */
   waitingLink: "기다리는 제안이 있어요",

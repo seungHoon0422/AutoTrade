@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
+  approveProposal,
+  ConditionsChangedError,
   getAgent,
   getLatestProposal,
   isOpen,
   NotOpenError,
+  PricesUnavailableError,
   rejectProposal,
+  validateProposal,
   type Agent,
   type KeyValueKey,
   type Proposal,
@@ -17,6 +21,7 @@ import ErrorLine from "../components/ErrorLine";
 import Page from "../components/Page";
 import { formatDate, formatLocal, formatWon } from "../format";
 import { KEY_VALUES } from "../onboarding/onboardingText";
+import CompareRow from "./CompareRow";
 import { TEXT } from "./proposalText";
 import "../components/Button.css";
 import "../onboarding/onboarding.css"; // .result-time, .basis-table
@@ -28,7 +33,17 @@ import "./proposals.css";
 const LOADING_DELAY_MS = 300;
 
 type Phase = "loading" | "error" | "noAgent" | "none" | "ready";
-type RejectState = "idle" | "busy" | "failed";
+/** 행동 줄 상태 (S5b.design 5절). 실패 줄이 있으면 실패한 그 버튼을 다시 누른다 */
+type ActionState =
+  | "idle"
+  | "validating"
+  | "approving"
+  | "rejecting"
+  | "pricesFailed"
+  | "validateFailed"
+  | "approveFailed"
+  | "rejectFailed";
+type Focus = "result" | "done" | null;
 
 /** 바뀌는 키 → 금액 행이 쓰는 칸 (S2 EDITABLE_ROWS.amount와 같은 짝) */
 const AMOUNT_OF: Record<KeyValueKey, keyof Money> = {
@@ -41,7 +56,7 @@ function kvOf(key: KeyValueKey) {
   return KEY_VALUES.find((kv) => kv.key === key);
 }
 
-function ChangeTable({ proposal, agent }: { proposal: Proposal; agent: Agent }) {
+function ChangeTable({ proposal, agent, approved }: { proposal: Proposal; agent: Agent; approved: boolean }) {
   const { key, from, to } = proposal.change;
   const kv = kvOf(key);
   const base = DEFAULT_AMOUNT_MAN * WON_PER_MAN;
@@ -57,8 +72,8 @@ function ChangeTable({ proposal, agent }: { proposal: Proposal; agent: Agent }) 
       <thead>
         <tr>
           <td />
-          <th scope="col">{TEXT.colNow}</th>
-          <th scope="col">{TEXT.colNext}</th>
+          <th scope="col">{approved ? TEXT.colBefore : TEXT.colNow}</th>
+          <th scope="col">{approved ? TEXT.colAfter : TEXT.colNext}</th>
         </tr>
       </thead>
       <tbody>
@@ -99,9 +114,12 @@ export default function ProposalPage() {
   const [retrying, setRetrying] = useState(false);
   const [agent, setAgent] = useState<Agent | null>(null);
   const [proposal, setProposal] = useState<Proposal | null>(null);
-  const [rejectState, setRejectState] = useState<RejectState>("idle");
-  const [focusDone, setFocusDone] = useState(false);
+  const [action, setAction] = useState<ActionState>("idle");
+  /** 검증 응답 409 conditions_changed: 같은 화면에선 "검증"을 다시 보이지 않는다 */
+  const [conditionsChanged, setConditionsChanged] = useState(false);
+  const [focus, setFocus] = useState<Focus>(null);
   const doneRef = useRef<HTMLParagraphElement>(null);
+  const resultRef = useRef<HTMLParagraphElement>(null);
   const busy = useRef(false);
   const alive = useRef(true);
 
@@ -128,13 +146,16 @@ export default function ProposalPage() {
     };
   }, [load]);
 
-  // 거절 뒤 focus는 상태 문장으로
+  // 검증 뒤 focus는 결과 머리 문장, 승인·거절 뒤는 상태 문장
   useEffect(() => {
-    if (focusDone && proposal?.status === "rejected") {
+    if (focus === "result" && proposal?.validation) {
+      resultRef.current?.focus();
+      setFocus(null);
+    } else if (focus === "done" && proposal && !isOpen(proposal)) {
       doneRef.current?.focus();
-      setFocusDone(false);
+      setFocus(null);
     }
-  }, [focusDone, proposal]);
+  }, [focus, proposal]);
 
   async function retryLoad() {
     setRetrying(true);
@@ -142,36 +163,67 @@ export default function ProposalPage() {
     if (alive.current) setRetrying(false);
   }
 
-  async function reject() {
+  /** 409: 이미 상태가 바뀐 제안. 다시 불러와 그 상태를 보인다. 불러오기도 실패하면 그 버튼의 실패 줄 */
+  async function reloadProposal(failed: ActionState) {
+    try {
+      const [current, latest] = await Promise.all([getAgent(), getLatestProposal()]);
+      if (!alive.current) return;
+      setAgent(current);
+      setProposal(latest);
+      setAction("idle");
+      setFocus(latest?.validation && isOpen(latest) ? "result" : "done");
+    } catch {
+      if (alive.current) setAction(failed);
+    }
+  }
+
+  /** 버튼 하나의 요청. 한 번에 하나만 */
+  async function act(running: ActionState, failed: ActionState, run: (p: Proposal) => Promise<void>) {
     if (!proposal || busy.current) return;
     busy.current = true;
-    setRejectState("busy");
+    setAction(running);
     try {
-      const next = await rejectProposal(proposal.id);
-      if (!alive.current) return;
-      setProposal(next);
-      setRejectState("idle");
-      setFocusDone(true);
+      await run(proposal);
     } catch (e) {
       if (!alive.current) return;
-      if (e instanceof NotOpenError) {
-        // 이미 거절된 건: 다시 불러와 그 상태를 보인다
-        try {
-          const latest = await getLatestProposal();
-          if (!alive.current) return;
-          setProposal(latest);
-          setRejectState("idle");
-          setFocusDone(true);
-        } catch {
-          if (alive.current) setRejectState("failed");
-        }
-      } else {
-        setRejectState("failed");
-      }
+      if (e instanceof NotOpenError) await reloadProposal(failed);
+      else if (e instanceof PricesUnavailableError) setAction("pricesFailed");
+      else if (e instanceof ConditionsChangedError) {
+        setConditionsChanged(true);
+        setAction("idle");
+      } else setAction(failed);
     } finally {
       busy.current = false;
     }
   }
+
+  const validate = () =>
+    act("validating", "validateFailed", async (p) => {
+      const next = await validateProposal(p.id);
+      if (!alive.current) return;
+      setProposal(next);
+      setAction("idle");
+      setFocus("result");
+    });
+
+  const approve = () =>
+    act("approving", "approveFailed", async (p) => {
+      const next = await approveProposal(p.id);
+      if (!alive.current) return;
+      setProposal(next.proposal);
+      setAgent(next.agent);
+      setAction("idle");
+      setFocus("done");
+    });
+
+  const reject = () =>
+    act("rejecting", "rejectFailed", async (p) => {
+      const next = await rejectProposal(p.id);
+      if (!alive.current) return;
+      setProposal(next);
+      setAction("idle");
+      setFocus("done");
+    });
 
   let body;
   if (phase === "loading") {
@@ -207,30 +259,79 @@ export default function ProposalPage() {
     );
   } else {
     const evidence = proposal.evidence[0];
+    const open = isOpen(proposal);
+    const approved = proposal.status === "approved";
+    const year = Number((evidence?.date ?? "").slice(0, 4));
     let actions = null;
-    if (isOpen(proposal)) {
-      actions =
-        rejectState === "failed" ? (
-          <ErrorLine message={TEXT.rejectFailed} retryLabel={TEXT.retry} onRetry={reject} />
-        ) : (
-          <>
-            <Button variant="text" onClick={reject} disabled={rejectState === "busy"}>
-              {TEXT.reject}
-            </Button>
-            <p className="prop-note">{TEXT.rejectNote}</p>
-          </>
+    if (open) {
+      const validated = proposal.validation !== null;
+      const locked = action === "validating" || action === "approving" || action === "rejecting";
+      const failed: Partial<Record<ActionState, string>> = {
+        pricesFailed: TEXT.pricesFailed,
+        validateFailed: TEXT.validateFailed,
+        approveFailed: TEXT.approveFailed,
+        rejectFailed: TEXT.rejectFailed,
+      };
+      let note = null;
+      if (failed[action]) {
+        note = (
+          <p className="prop-note" role="alert">
+            {failed[action]}
+          </p>
         );
-    } else if (proposal.status === "rejected") {
+      } else if (action === "validating") {
+        note = (
+          <p className="prop-note" aria-live="polite">
+            {TEXT.validating}
+          </p>
+        );
+      } else if (conditionsChanged && !validated) {
+        note = <p className="prop-note">{TEXT.conditionsChanged}</p>;
+      } else if (!validated && !locked) {
+        note = <p className="prop-note">{TEXT.validateNote(year)}</p>;
+      }
       actions = (
         <>
-          <p ref={doneRef} className="prop-done" role="status" tabIndex={-1}>
-            {TEXT.rejected}
-          </p>
-          <Link to="/agent" className="btn btn--text btn--blue">
-            {TEXT.agentLink}
-          </Link>
+          <div className="prop-buttons">
+            {validated ? (
+              <Button onClick={approve} disabled={locked}>
+                {TEXT.approve}
+              </Button>
+            ) : (
+              !conditionsChanged && (
+                <Button onClick={validate} disabled={locked}>
+                  {TEXT.validate}
+                </Button>
+              )
+            )}
+            <Button variant="text" onClick={reject} disabled={locked}>
+              {TEXT.reject}
+            </Button>
+          </div>
+          {note}
         </>
       );
+    } else {
+      const kv = kvOf(proposal.change.key);
+      const done =
+        proposal.status === "rejected"
+          ? TEXT.rejected
+          : approved
+            ? TEXT.approved(kv?.label ?? proposal.change.key, `${proposal.change.to}${kv?.unit ?? ""}`)
+            : proposal.status === "expired"
+              ? TEXT.expired
+              : null; // 자동 적용(S5c)은 그 스텝에서
+      if (done)
+        actions = (
+          <>
+            <p ref={doneRef} className="prop-done" role="status" tabIndex={-1}>
+              {done}
+            </p>
+            <Link to="/agent" className="btn btn--text btn--blue">
+              {TEXT.agentLink}
+            </Link>
+          </>
+        );
     }
 
     body = (
@@ -263,7 +364,7 @@ export default function ProposalPage() {
           <div className="prop-row">
             <dt>{TEXT.rowSo}</dt>
             <dd>
-              <ChangeTable proposal={proposal} agent={agent} />
+              <ChangeTable proposal={proposal} agent={agent} approved={approved} />
             </dd>
           </div>
           <div className="prop-row">
@@ -274,6 +375,15 @@ export default function ProposalPage() {
             <dt>{TEXT.rowRisk}</dt>
             <dd>{proposal.risk}</dd>
           </div>
+          {proposal.validation && (
+            <CompareRow
+              ref={resultRef}
+              proposal={proposal}
+              validation={proposal.validation}
+              approved={approved}
+              open={open}
+            />
+          )}
         </dl>
         {actions && <div className="prop-actions">{actions}</div>}
       </>

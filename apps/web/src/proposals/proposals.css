@@ -80,6 +80,13 @@
   margin-top: var(--sp-10);
 }
 
+/* 버튼 둘(주 + text), 사이 16 */
+.prop-buttons {
+  display: flex;
+  align-items: center;
+  column-gap: var(--sp-4);
+}
+
 .prop-note {
   margin: 0;
   font-size: var(--fs-13);
@@ -100,6 +107,46 @@
 
 .prop-actions .error-line {
   margin: 0;
+}
+
+/* 결과 줄 (S5b.design 2절): 두 칸은 같은 크기·굵기·색, 색은 손익 숫자에만 */
+.prop-compare-head:focus {
+  outline: none;
+}
+
+.prop-compare {
+  display: grid;
+  grid-template-columns: var(--prop-compare-w) var(--prop-compare-w);
+  column-gap: var(--sp-4);
+  margin-top: var(--sp-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.prop-compare-cell {
+  min-width: 0;
+}
+
+.prop-row dd .prop-compare-label {
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--ink-500);
+}
+
+.prop-row dd .prop-compare-final {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-20);
+  line-height: var(--lh-20);
+  font-weight: var(--fw-600);
+  color: var(--ink-900);
+}
+
+.prop-compare-pnl {
+  font-weight: var(--fw-600);
+}
+
+/* 차이 줄: 빨강·파랑 없이 ink-900 */
+.prop-row dd .prop-compare-gap {
+  margin-top: var(--sp-3);
 }
 
 /* 내 에이전트·모의매매의 "기다리는 제안이 있어요" */
@@ -140,6 +187,10 @@
 
   .prop-actions .prop-note {
     margin-top: var(--sp-1);
+  }
+
+  .prop-compare {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
 }
 

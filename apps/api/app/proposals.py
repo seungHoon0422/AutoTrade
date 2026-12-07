@@ -1,7 +1,7 @@
 """제안 조립·저장·상태 전이 한 곳 (D49~D52·D56). docs/steps/S5a.arch.md 3·4절.
 
-S5a: 생성(after_run) → 거절. S5b 검증·승인, S5c 자동 적용은 각 스텝에서 여기에 더한다.
-proposal_events INSERT는 이 파일(과 S5b versions.py 만료)에만 (테스트로 강제).
+S5a: 생성(after_run) → 거절. S5b: 검증(validate) → 승인(approve). S5c 자동 적용은 그 스텝에서 더한다.
+proposal_events INSERT는 이 파일과 versions.py(만료)에만 (테스트로 강제).
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import re
 import sqlite3
 from typing import Any
 
-from . import backtest, proposer
+from . import backtest, proposer, runs, versions
 from .db import utc_now
 from .guardrails import changes
 from .prices import PriceError, PriceSource
@@ -27,6 +27,18 @@ class ProposalNotFound(Exception):
 
 class NotOpen(Exception):
     """이미 끝난 제안 (거절·승인·자동 적용·만료)."""
+
+
+class AlreadyValidated(Exception):
+    """검증 실행이 이미 있음 (제안당 1번)."""
+
+
+class NotValidated(Exception):
+    """검증 실행 없이 승인 (D42)."""
+
+
+class Stale(Exception):
+    """제안의 기준 버전이 지금 버전이 아님."""
 
 
 def _dumps(value: Any) -> str:
@@ -197,15 +209,28 @@ def _to_proposal(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
             {"run_id": row["evidence_run_id"], "t": t, "date": trades[t]["date"]}
             for t in json.loads(row["evidence_trades"])
         ],
-        "validation": None,  # S5b
+        "validation": _validation(conn, row),
     }
+
+
+def _validation(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any] | None:
+    """지금 = 근거 실행 summary, 제안대로 = 검증 실행 summary (D53). 검증 전이면 None."""
+    v = conn.execute("SELECT id, summary FROM runs WHERE proposal_id = ? AND kind = 'validation'",
+                     (row["id"],)).fetchone()
+    if v is None:
+        return None
+    keys = ("final_krw", "pnl_krw", "pnl_pct")
+    current = json.loads(row["summary"])
+    proposed = json.loads(v["summary"])
+    return {"run_id": v["id"], "current": {k: current[k] for k in keys},
+            "proposed": {k: proposed[k] for k in keys}}
 
 
 def _get(conn: sqlite3.Connection, where: str, params: tuple) -> dict[str, Any] | None:
     row = conn.execute(
         f"""
         SELECT p.id, p.created_at, p.change, p.body, p.evidence_run_id, p.evidence_trades,
-               h.version AS base_version, r.inputs, r.trades
+               h.version AS base_version, r.inputs, r.trades, r.summary
         FROM proposals p
         JOIN harness_versions h ON h.id = p.base_version_id
         JOIN runs r ON r.id = p.evidence_run_id
@@ -238,5 +263,88 @@ def reject(conn: sqlite3.Connection, user_id: int, proposal_id: int) -> dict[str
                 (proposal_id, utc_now()),
             )
     except sqlite3.IntegrityError:  # 동시 요청으로 이미 끝난 경우 (DB 제약이 한 번 더 막음)
+        raise NotOpen() from None
+    return _get(conn, "p.id = ?", (proposal_id,))  # type: ignore[return-value]
+
+
+def _row(conn: sqlite3.Connection, user_id: int, proposal_id: int) -> sqlite3.Row:
+    """그 사용자의 제안 저장 행 + 기준 버전 files·meta + 근거 실행 inputs. 없거나 남의 것이면 ProposalNotFound."""
+    row = conn.execute(
+        """
+        SELECT p.id, p.base_version_id, p.change, h.files, h.meta, r.inputs
+        FROM proposals p
+        JOIN harness_versions h ON h.id = p.base_version_id
+        JOIN runs r ON r.id = p.evidence_run_id
+        WHERE p.id = ? AND p.user_id = ?
+        """,
+        (proposal_id, user_id),
+    ).fetchone()
+    if row is None:
+        raise ProposalNotFound()
+    return row
+
+
+def _applied_files(row: sqlite3.Row) -> dict[str, str]:
+    """기준 버전 files + 제안 변경. 범위 검사(가드레일) → 줄 교체 → parse_strategy (D50·D52).
+    ChangeRejected·StrategyError는 둘 다 StrategyError로 (조건 바뀜 쪽)."""
+    change = json.loads(row["change"])
+    try:
+        changes.check_change(change)
+    except changes.ChangeRejected as e:
+        raise backtest.StrategyError(str(e)) from None
+    return apply_change(json.loads(row["files"]), change)
+
+
+def validate(conn: sqlite3.Connection, user_id: int, proposal_id: int, source: PriceSource) -> dict[str, Any]:
+    """열린 제안을 같은 기간·금액·종목 후보로 다시 계산해 runs kind='validation' 1행 (D53).
+
+    ProposalNotFound / NotOpen / AlreadyValidated / runs.ConditionsChanged / StrategyError / PriceError.
+    """
+    row = _row(conn, user_id, proposal_id)
+    current = _get(conn, "p.id = ?", (proposal_id,))
+    assert current is not None
+    if current["status"] not in OPEN:
+        raise NotOpen()
+    if current["validation"] is not None:
+        raise AlreadyValidated()
+    files = _applied_files(row)
+    try:
+        runs.execute_validation(conn, user_id, proposal_id, row["base_version_id"], files,
+                                json.loads(row["inputs"]), source)
+    except sqlite3.IntegrityError:  # 동시 요청으로 먼저 생긴 경우 (runs_one_validation)
+        raise AlreadyValidated() from None
+    return _get(conn, "p.id = ?", (proposal_id,))  # type: ignore[return-value]
+
+
+def approve(conn: sqlite3.Connection, user_id: int, proposal_id: int) -> dict[str, Any]:
+    """검증 붙은 열린 제안 → 새 버전(source='proposal', by='user') + approved (D42·D54).
+
+    한 트랜잭션: versions.append(다른 열린 제안 만료 포함) + approved 행. ProposalNotFound / NotOpen /
+    NotValidated / Stale. 결과가 낮아도 막지 않는다(사용자 판단).
+    """
+    row = _row(conn, user_id, proposal_id)
+    current = _get(conn, "p.id = ?", (proposal_id,))
+    assert current is not None
+    if current["status"] not in OPEN:
+        raise NotOpen()
+    if current["validation"] is None:
+        raise NotValidated()
+    now = versions.current(conn, user_id)
+    if now is None or now["id"] != row["base_version_id"]:
+        raise Stale()
+    files = _applied_files(row)
+    base_meta = json.loads(row["meta"])
+    meta = {"profile": base_meta["profile"], "basis": base_meta["basis"], "proposal_id": proposal_id, "by": "user"}
+    try:
+        with conn:
+            new = versions.append(conn, user_id, files, "proposal", meta)
+            conn.execute(
+                """
+                INSERT INTO proposal_events (proposal_id, status, actor, applied_version_id, detail, created_at)
+                VALUES (?, 'approved', 'user', ?, '{}', ?)
+                """,
+                (proposal_id, new["id"], utc_now()),
+            )
+    except sqlite3.IntegrityError:  # 동시 요청: 버전 번호 또는 끝 상태 충돌 → 롤백됨
         raise NotOpen() from None
     return _get(conn, "p.id = ?", (proposal_id,))  # type: ignore[return-value]

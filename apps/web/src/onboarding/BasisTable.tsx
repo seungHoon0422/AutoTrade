@@ -1,4 +1,4 @@
-import type { Agent } from "../api";
+import type { Agent, KeyValueKey } from "../api";
 import { ADJ_UNIT, KEY_VALUES, PROFILE_FIELDS, TEXT } from "./onboardingText";
 
 const MINUS = "−";
@@ -9,7 +9,8 @@ function formatAdj(adj: number): string {
   return `0${ADJ_UNIT}`;
 }
 
-export default function BasisTable({ agent }: { agent: Agent }) {
+/** values: 결과 열 값. 진단이 만든 버전 값을 넘겨야 기본 + 조정 = 결과가 맞는다. */
+export default function BasisTable({ agent, values }: { agent: Agent; values: Record<KeyValueKey, number> }) {
   return (
     <table className="basis-table">
       <thead>
@@ -44,7 +45,7 @@ export default function BasisTable({ agent }: { agent: Agent }) {
                 )}
               </td>
               <td className="basis-result">
-                {agent.key_values[kv.key]}
+                {values[kv.key]}
                 {kv.unit}
               </td>
             </tr>

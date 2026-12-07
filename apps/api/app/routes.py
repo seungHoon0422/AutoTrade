@@ -1,6 +1,6 @@
 """API: POST /api/onboarding, GET /api/agent, GET /api/agent/harness, POST /api/runs, GET /api/runs/latest,
-GET /api/runs/{id}, GET /api/proposals/latest, POST /api/proposals/{id}/reject
-(D11·D12·D13·D16~D19·D21·D32·D39·D51·D56)."""
+GET /api/runs/{id}, GET /api/proposals/latest, POST /api/proposals/{id}/reject·/validate·/approve
+(D11·D12·D13·D16~D19·D21·D32·D39·D42·D51·D53·D54·D56)."""
 from __future__ import annotations
 
 import json
@@ -52,6 +52,20 @@ def _current_agent(
         "key_values": harness_builder.key_values(files),  # 저장된 strategy.yaml에서
         "basis": meta["basis"],  # 저장값. harness_builder.basis() 재계산 금지
     }
+    diag = conn.execute(
+        """
+        SELECT version, created_at, files FROM harness_versions
+        WHERE user_id = ? AND source = 'onboarding'
+        ORDER BY version DESC LIMIT 1
+        """,
+        (user_id,),
+    ).fetchone()
+    if diag is not None:  # 진단이 만든 버전. 진단 결과 화면은 이 값으로 그린다 (기본 + 조정 = 결과)
+        agent["diagnosis"] = {
+            "version": diag["version"],
+            "created_at": diag["created_at"],
+            "key_values": harness_builder.key_values(json.loads(diag["files"])),
+        }
     if with_files:
         agent["files"] = files  # DB 저장 텍스트 그대로 (D19)
     return agent
@@ -187,5 +201,54 @@ def post_reject_proposal(proposal_id: int, user_id: int = Depends(current_user_i
             raise HTTPException(status_code=404, detail="proposal_not_found") from None
         except proposals.NotOpen:
             raise HTTPException(status_code=409, detail="not_open") from None
+    finally:
+        conn.close()
+
+
+@router.post("/proposals/{proposal_id}/validate", status_code=201)
+def post_validate_proposal(
+    proposal_id: int,
+    user_id: int = Depends(current_user_id),
+    source: prices.PriceSource = Depends(prices.price_source),
+) -> dict[str, Any]:
+    """검증: 같은 기간·금액·종목 후보로 제안대로 다시 계산 (D53). 실패하면 runs 저장 0.
+    404 proposal_not_found / 409 not_open·already_validated·conditions_changed·strategy_invalid /
+    503 prices_unavailable."""
+    conn = connect()
+    try:
+        try:
+            return {"proposal": proposals.validate(conn, user_id, proposal_id, source)}
+        except proposals.ProposalNotFound:
+            raise HTTPException(status_code=404, detail="proposal_not_found") from None
+        except proposals.NotOpen:
+            raise HTTPException(status_code=409, detail="not_open") from None
+        except proposals.AlreadyValidated:
+            raise HTTPException(status_code=409, detail="already_validated") from None
+        except runs.ConditionsChanged:
+            raise HTTPException(status_code=409, detail="conditions_changed") from None
+        except backtest.StrategyError:
+            raise HTTPException(status_code=409, detail="strategy_invalid") from None
+        except prices.PriceError:
+            raise HTTPException(status_code=503, detail="prices_unavailable") from None
+    finally:
+        conn.close()
+
+
+@router.post("/proposals/{proposal_id}/approve")
+def post_approve_proposal(proposal_id: int, user_id: int = Depends(current_user_id)) -> dict[str, Any]:
+    """승인 → 새 버전 (D42·D54). 404 proposal_not_found / 409 not_open·not_validated·stale."""
+    conn = connect()
+    try:
+        try:
+            proposal = proposals.approve(conn, user_id, proposal_id)
+        except proposals.ProposalNotFound:
+            raise HTTPException(status_code=404, detail="proposal_not_found") from None
+        except proposals.NotOpen:
+            raise HTTPException(status_code=409, detail="not_open") from None
+        except proposals.NotValidated:
+            raise HTTPException(status_code=409, detail="not_validated") from None
+        except proposals.Stale:
+            raise HTTPException(status_code=409, detail="stale") from None
+        return {"proposal": proposal, "agent": _current_agent(conn, user_id)}
     finally:
         conn.close()

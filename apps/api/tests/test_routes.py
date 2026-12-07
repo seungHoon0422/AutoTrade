@@ -213,7 +213,13 @@ def test_import_boundaries_proposals():
     for path in (APP_DIR / "guardrails").glob("*.py"):
         assert not [n for n in _imports(path) if any(x in n for x in GUARDRAILS_FORBIDDEN)], path.name
     writers = sorted(p.name for p in APP_DIR.rglob("*.py") if "INSERT INTO proposal_events" in p.read_text("utf-8"))
-    assert writers == ["proposals.py"]  # S5b에서 versions.py(만료) 추가
+    assert writers == ["proposals.py", "versions.py"]  # versions.py = 만료 (D54)
+    # S5b: 새 버전 INSERT는 진단(routes.py)과 versions.append() 한 곳뿐 (D54)
+    hv_writers = sorted(p.name for p in APP_DIR.rglob("*.py") if "INSERT INTO harness_versions" in p.read_text("utf-8"))
+    assert hv_writers == ["routes.py", "versions.py"]
+    # versions.py는 생성기·엔진·가드레일을 모른다
+    assert not [n for n in _imports(APP_DIR / "versions.py")
+                if any(x in n for x in ("proposer", "backtest", "guardrails", "runs", "proposals"))]
 
 
 def test_latest_run_before_and_after(client):

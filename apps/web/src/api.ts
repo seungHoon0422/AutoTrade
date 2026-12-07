@@ -24,6 +24,14 @@ export interface Agent {
   profile: Profile;
   key_values: Record<KeyValueKey, number>;
   basis: Record<KeyValueKey, Basis>;
+  /** 진단이 만든 버전 (source가 진단인 가장 최근). 진단 결과 화면은 이 값을 쓴다 */
+  diagnosis?: Diagnosis;
+}
+
+export interface Diagnosis {
+  version: number;
+  created_at: string; // ISO8601 UTC
+  key_values: Record<KeyValueKey, number>;
 }
 
 /** 에이전트가 고칠 수 없는 설정. guardrails/defaults.yaml 읽기 전용 (D21) */
@@ -175,6 +183,9 @@ export async function postRun(): Promise<Run> {
 }
 
 /** 변경 제안 (S5a.arch.md 6절). 본문은 만든 때 글자 그대로 (D50) */
+/** 실행 결과 숫자 (최종 금액, 손익 원, 손익 %) */
+export type Summary = Run["summary"];
+
 export type ProposalStatus = "pending" | "rejected" | "approved" | "auto_applied" | "held" | "expired";
 
 export interface Proposal {
@@ -192,8 +203,8 @@ export interface Proposal {
   steps: { kind: "checked" | "found" | "so"; text: string }[];
   /** 근거 매매 건 주소 → /decisions?run={run_id}&t={t} (D39) */
   evidence: { run_id: number; t: number; date: string }[];
-  /** S5b부터 */
-  validation: null;
+  /** 검증 전이면 null. current = 근거 실행, proposed = 바꾼 규칙으로 다시 계산한 결과 (D53) */
+  validation: { run_id: number; current: Summary; proposed: Summary } | null;
 }
 
 /** 기다리는(열린) 제안인가: 링크 판단 (D56) */
@@ -201,8 +212,18 @@ export function isOpen(p: Proposal | null): boolean {
   return p !== null && (p.status === "pending" || p.status === "held");
 }
 
-/** 이미 끝난 제안에 거절 요청 (409 not_open) */
+/** 제안 상태가 이미 바뀜 (409 not_open·already_validated·not_validated·stale): 다시 불러와 그 상태를 보인다 */
 export class NotOpenError extends Error {}
+
+/** 계산 조건이 바뀌어 비교할 수 없음 (409 conditions_changed·strategy_invalid) */
+export class ConditionsChangedError extends Error {}
+
+async function detailOf(res: Response): Promise<unknown> {
+  return res
+    .json()
+    .then((d: { detail?: unknown }) => d.detail)
+    .catch(() => undefined);
+}
 
 /** 가장 최근 제안 1건(상태 무관), 없으면 null. 오류 규칙은 getAgent와 같다. */
 export async function getLatestProposal(): Promise<Proposal | null> {
@@ -217,4 +238,32 @@ export async function rejectProposal(id: number): Promise<Proposal> {
   if (res.ok) return ((await res.json()) as { proposal: Proposal }).proposal;
   if (res.status === 409) throw new NotOpenError("not_open");
   throw new Error(`POST /api/proposals/${id}/reject ${res.status}`);
+}
+
+/** 검증 (동기, 시세를 받는다). 201 → proposal. 503 prices_unavailable·timeout → PricesUnavailableError,
+ * 409 조건 바뀜 → ConditionsChangedError, 그 밖의 409 → NotOpenError. 그 밖은 throw. */
+export async function validateProposal(id: number): Promise<Proposal> {
+  let res: Response;
+  try {
+    res = await request(`/api/proposals/${id}/validate`, { method: "POST" }, RUN_TIMEOUT_MS);
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") throw new PricesUnavailableError("timeout");
+    throw e;
+  }
+  if (res.status === 201) return ((await res.json()) as { proposal: Proposal }).proposal;
+  if (res.status === 503 || res.status === 409) {
+    const detail = await detailOf(res); // 프록시의 5xx와 구분
+    if (detail === "prices_unavailable") throw new PricesUnavailableError(detail);
+    if (detail === "conditions_changed" || detail === "strategy_invalid") throw new ConditionsChangedError(detail);
+    if (res.status === 409) throw new NotOpenError(String(detail));
+  }
+  throw new Error(`POST /api/proposals/${id}/validate ${res.status}`);
+}
+
+/** 승인. 200 → {proposal, agent}. 409 → NotOpenError(다시 불러와 상태 표시). 그 밖은 throw. */
+export async function approveProposal(id: number): Promise<{ proposal: Proposal; agent: Agent }> {
+  const res = await request(`/api/proposals/${id}/approve`, { method: "POST" });
+  if (res.ok) return (await res.json()) as { proposal: Proposal; agent: Agent };
+  if (res.status === 409) throw new NotOpenError(String(await detailOf(res)));
+  throw new Error(`POST /api/proposals/${id}/approve ${res.status}`);
 }
