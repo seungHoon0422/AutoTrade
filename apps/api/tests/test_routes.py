@@ -281,3 +281,68 @@ def test_run_evaluated_on_is_last_trading_day(client):
     assert client.get("/api/runs/latest").json()["run"]["evaluated_on"] == "2025-01-08"
     held = [s for s in run["symbols"] if s["stopped_on"] is None]
     assert [s["code"] for s in held] == ["207940", "005380"]  # 4·5위 평평 → 끝까지 보유
+
+
+# --- S4: trades 응답, GET /api/runs/{id} (D39) ---
+
+def _trade_view(t):
+    return (t["date"], t["code"], t["action"], t["price"], t["amount_krw"])
+
+
+def test_run_trades_spec_numbers(client):
+    """가짜 시세 + 미국 숙련·공격: 6건, 순번 = 배열 인덱스, 저장값 그대로 (S4 스펙 ①)."""
+    client.post("/api/onboarding", json=US_EXPERT)
+    run = client.post("/api/runs").json()["run"]
+    trades = run["trades"]
+    assert [_trade_view(t) for t in trades] == [
+        ("2025-01-02", "AAPL", "buy", 100.0, 3_000_000),
+        ("2025-01-02", "NVDA", "buy", 50.0, 3_000_000),
+        ("2025-01-02", "MSFT", "buy", 200.0, 3_000_000),
+        ("2025-01-06", "NVDA", "stop", 45.0, 2_700_000),
+        ("2025-01-08", "AAPL", "end", 120.0, 3_600_000),
+        ("2025-01-08", "MSFT", "end", 182.0, 2_730_000),
+    ]
+    assert trades[0]["reason"] == {"entry": "first_day_equal", "position_size_pct": 30}
+    assert trades[3]["reason"] == {"entry_price": 50.0, "stop_loss_pct": 10, "threshold": 45.0}
+    assert trades[4]["reason"] == {}
+
+    conn = db.connect()
+    try:
+        stored = json.loads(conn.execute("SELECT trades FROM runs WHERE id = ?", (run["id"],)).fetchone()[0])
+    finally:
+        conn.close()
+    assert trades == stored
+    assert client.get("/api/runs/latest").json()["run"]["trades"] == stored
+
+
+def test_run_by_id_keeps_old_run(client):
+    client.post("/api/onboarding", json=US_EXPERT)
+    first = client.post("/api/runs").json()["run"]
+    second = client.post("/api/runs").json()["run"]
+    res = client.get(f"/api/runs/{first['id']}")
+    assert res.status_code == 200
+    assert res.json() == {"run": first}  # 다시 돌려도 옛 실행 그대로
+    assert client.get(f"/api/runs/{second['id']}").json() == {"run": second}
+    assert client.get("/api/runs/latest").json()["run"]["id"] == second["id"]
+
+
+def test_run_by_id_missing_is_null(client):
+    assert client.get("/api/runs/1").json() == {"run": None}  # 진단 전
+    client.post("/api/onboarding", json=US_EXPERT)
+    run = client.post("/api/runs").json()["run"]
+    res = client.get(f"/api/runs/{run['id'] + 1}")
+    assert res.status_code == 200 and res.json() == {"run": None}
+
+
+def test_run_by_id_other_user_is_null(client):
+    client.post("/api/onboarding", json=US_EXPERT)
+    run = client.post("/api/runs").json()["run"]
+    conn = db.connect()
+    try:
+        with conn:
+            conn.execute("INSERT INTO users (id, created_at) VALUES (2, ?)", (db.utc_now(),))
+            conn.execute("UPDATE runs SET user_id = 2 WHERE id = ?", (run["id"],))  # 테스트 DB에서만
+    finally:
+        conn.close()
+    res = client.get(f"/api/runs/{run['id']}")
+    assert res.status_code == 200 and res.json() == {"run": None}

@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import AppShell from "./components/AppShell";
 import Page from "./components/Page";
 import AgentPage from "./agent/AgentPage";
+import DecisionsPage from "./decisions/DecisionsPage";
 import { DEFAULT_PATH, MENU } from "./menu";
 import OnboardingPage from "./onboarding/OnboardingPage";
 import SimulationPage from "./simulation/SimulationPage";
@@ -12,6 +13,7 @@ const PAGES: Record<string, ReactNode> = {
   "/onboarding": <OnboardingPage />,
   "/agent": <AgentPage />,
   "/simulation": <SimulationPage />,
+  "/decisions": <DecisionsPage />,
 };
 
 export default function App() {

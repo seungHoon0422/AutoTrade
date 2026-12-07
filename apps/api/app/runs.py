@@ -88,6 +88,11 @@ def latest(conn: sqlite3.Connection, user_id: int) -> dict[str, Any] | None:
     return _get(conn, "r.user_id = ? ORDER BY r.id DESC LIMIT 1", (user_id,))
 
 
+def by_id(conn: sqlite3.Connection, user_id: int, run_id: int) -> dict[str, Any] | None:
+    """그 사용자의 그 실행 → Run. 없거나 남의 것이면 None (D39)."""
+    return _get(conn, "r.id = ? AND r.user_id = ?", (run_id, user_id))
+
+
 def _get(conn: sqlite3.Connection, where: str, params: tuple) -> dict[str, Any] | None:
     row = conn.execute(
         f"""
@@ -101,7 +106,7 @@ def _get(conn: sqlite3.Connection, where: str, params: tuple) -> dict[str, Any] 
 
 
 def to_run(row: sqlite3.Row) -> dict[str, Any]:
-    """API 응답 Run. trades·equity·시세 지문은 넣지 않는다 (S3b·S4에서 필요할 때)."""
+    """API 응답 Run. trades는 저장값 그대로, 순번 = 배열 인덱스 (D39). equity·시세 지문은 넣지 않는다."""
     inputs = json.loads(row["inputs"])
     trades = json.loads(row["trades"])
     summary = json.loads(row["summary"])
@@ -122,4 +127,5 @@ def to_run(row: sqlite3.Row) -> dict[str, Any]:
         ],
         "summary": {k: summary[k] for k in ("final_krw", "pnl_krw", "pnl_pct")},
         "price_source": inputs["prices"]["source"],
+        "trades": trades,
     }

@@ -1,0 +1,158 @@
+/* 판단 기록 — agent.css 열·상태 글자, simulation.css 손익색·안내 줄을 그대로 쓰고 목록과 펼침만 둔다 */
+
+/* 시각 줄 아래 32 */
+.dec-body {
+  margin-top: var(--sp-8);
+}
+
+.dec-body > .agent-muted {
+  margin-top: 0;
+}
+
+/* 선으로 나눈 목록: 첫 줄 위, 줄 사이, 마지막 줄 아래 */
+.dec-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-bottom: var(--border);
+}
+
+.dec-item {
+  border-top: var(--border);
+}
+
+/* 줄 전체가 버튼. 글자는 ink-900(파랑 아님), 펼쳐도 굵기·색·배경 그대로 */
+.dec-row {
+  display: grid;
+  grid-template-columns: var(--dec-date-w) minmax(0, 1fr) var(--dec-action-w) auto;
+  column-gap: var(--sp-4);
+  align-items: baseline;
+  width: 100%;
+  min-height: var(--control-h);
+  padding: var(--sp-3) 0;
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  font-weight: var(--fw-400);
+  color: var(--ink-900);
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  transition: background-color var(--dur-fast);
+}
+
+.dec-row:hover {
+  background: var(--bg-sub);
+}
+
+.dec-name {
+  overflow-wrap: anywhere;
+}
+
+.dec-amount {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 펼침: 종목 칸에 맞춰 들여쓰기, 끝 아래 16 */
+.dec-panel {
+  padding: 0 0 var(--sp-4) calc(var(--dec-date-w) + var(--sp-4));
+}
+
+.dec-sentence {
+  margin: 0;
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  font-weight: var(--fw-400);
+  color: var(--ink-900);
+  word-break: keep-all;
+}
+
+.dec-values {
+  max-width: var(--dec-values-max);
+  margin: var(--sp-2) 0 0;
+}
+
+.dec-pair {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  column-gap: var(--sp-4);
+  min-height: var(--dec-value-h);
+}
+
+.dec-pair dt {
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  font-weight: var(--fw-400);
+  color: var(--ink-500);
+}
+
+.dec-pair dd {
+  margin: 0;
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  font-weight: var(--fw-400);
+  color: var(--ink-900);
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 손익 색은 이 값에만 (simulation.css보다 구체적이어야 ink-900을 이긴다) */
+.dec-pair dd.sim-up {
+  color: var(--up);
+}
+
+.dec-pair dd.sim-down {
+  color: var(--down);
+}
+
+/* 목록 아래 16 */
+.dec-note {
+  margin-top: var(--sp-4);
+}
+
+@media (max-width: 767px) {
+  /* 첫 줄: 종목 + 금액, 둘째 줄: 날짜 한 일 (13 ink-500) */
+  .dec-row {
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "name name name amount"
+      "date action . .";
+    column-gap: var(--sp-1);
+  }
+
+  .dec-name {
+    grid-area: name;
+  }
+
+  .dec-amount {
+    grid-area: amount;
+    margin-left: var(--sp-4);
+  }
+
+  .dec-date,
+  .dec-action {
+    font-size: var(--fs-13);
+    line-height: var(--lh-13);
+    color: var(--ink-500);
+  }
+
+  .dec-date {
+    grid-area: date;
+  }
+
+  .dec-action {
+    grid-area: action;
+  }
+
+  .dec-panel {
+    padding-left: 0;
+  }
+
+  .dec-values {
+    max-width: none;
+  }
+}

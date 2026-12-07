@@ -1,5 +1,5 @@
-"""API: POST /api/onboarding, GET /api/agent, GET /api/agent/harness, POST /api/runs, GET /api/runs/latest
-(D11·D12·D13·D16~D19·D21·D32)."""
+"""API: POST /api/onboarding, GET /api/agent, GET /api/agent/harness, POST /api/runs, GET /api/runs/latest,
+GET /api/runs/{id} (D11·D12·D13·D16~D19·D21·D32·D39)."""
 from __future__ import annotations
 
 import json
@@ -143,3 +143,13 @@ def get_latest_run(user_id: int = Depends(current_user_id)) -> dict[str, Any]:
     finally:
         conn.close()
     return {"run": run, "conditions": guardrails.backtest()}
+
+
+@router.get("/runs/{run_id}")
+def get_run(run_id: int, user_id: int = Depends(current_user_id)) -> dict[str, Any]:
+    """그 실행 하나. 없거나 내 것 아니면 run null (D39). /runs/latest 뒤에 둔다."""
+    conn = connect()
+    try:
+        return {"run": runs.by_id(conn, user_id, run_id)}
+    finally:
+        conn.close()

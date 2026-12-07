@@ -39,6 +39,28 @@ export interface Harness extends Agent {
   locked: Locked;
 }
 
+/** 매매 한 건. runs.trades 저장값 그대로 (D28). 순번 = 배열 인덱스 (D39) */
+export interface Trade {
+  date: string; // "YYYY-MM-DD"
+  code: string;
+  /** buy: 산 것 / stop: 손절 / end: 기간 끝 평가(매도 아님). 그 밖의 값이 올 수도 있다 */
+  action: string;
+  /** 그날 종가, 시장 통화 (미국은 달러) */
+  price: number;
+  /** 원화 기준 가상 수량. 화면에 쓰지 않는다 */
+  shares: number;
+  /** buy: 낸 돈 / stop: 받은 돈 / end: 마지막 날 값 (원, 환율 제외) */
+  amount_krw: number;
+  /** buy: entry·position_size_pct / stop: entry_price·stop_loss_pct·threshold / end: 비어 있음 */
+  reason: {
+    entry?: string;
+    position_size_pct?: number;
+    entry_price?: number;
+    stop_loss_pct?: number;
+    threshold?: number;
+  };
+}
+
 /** 모의매매 한 번 돌린 결과 (D28·D32). 그 실행이 쓴 값이라 지금 에이전트 값과 다를 수 있다 */
 export interface Run {
   id: number;
@@ -60,6 +82,8 @@ export interface Run {
   symbols: { code: string; name: string; stopped_on: string | null }[];
   summary: { final_krw: number; pnl_krw: number; pnl_pct: number };
   price_source: "fdr" | "fake";
+  /** 날짜순 (D39) */
+  trades: Trade[];
 }
 
 /** 지금 평가 조건 (guardrails/backtest.yaml). 결과가 없을 때도 h2에 쓴다 */
@@ -120,6 +144,13 @@ export async function getLatestRun(): Promise<{ run: Run | null; conditions: Con
   const res = await request("/api/runs/latest");
   if (!res.ok) throw new Error(`GET /api/runs/latest ${res.status}`);
   return (await res.json()) as { run: Run | null; conditions: Conditions };
+}
+
+/** 그 실행 하나. 없거나 내 것 아니면 null (D39). 오류 규칙은 getAgent와 같다. */
+export async function getRun(id: number): Promise<Run | null> {
+  const res = await request(`/api/runs/${id}`);
+  if (!res.ok) throw new Error(`GET /api/runs/${id} ${res.status}`);
+  return ((await res.json()) as { run: Run | null }).run;
 }
 
 /** 한 번 돌리기 (동기). 201 → run. 503 prices_unavailable·timeout → PricesUnavailableError. 그 밖은 throw. */

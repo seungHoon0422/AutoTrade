@@ -1,4 +1,5 @@
 /** 화면 공용 표시 형식. */
+import type { Market } from "./api";
 
 /** UTC ISO → 브라우저 로컬 "YYYY.MM.DD HH:mm" (성향 진단 결과·내 에이전트 머리 줄) */
 export function formatLocal(iso: string): string {
@@ -10,6 +11,13 @@ export function formatLocal(iso: string): string {
 /** 천 단위 쉼표 (로캘과 무관하게) */
 function withCommas(n: number): string {
   return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+/** 1주 가격 (시장 통화): 미국 "$1,234.50"(소수 둘째 자리 고정), 국내 formatWon */
+export function formatPrice(value: number, market: Market): string {
+  if (market === "kr") return formatWon(value);
+  const [int, frac] = value.toFixed(2).split(".");
+  return `$${withCommas(Number(int))}.${frac}`;
 }
 
 /** 원 금액 → "1억 2,345만 6,789 원". 원 단위 반올림, 0인 부분은 뺀다. 0 → "0 원" */

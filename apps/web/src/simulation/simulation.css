@@ -53,6 +53,13 @@
   border-top: var(--border);
 }
 
+/* 토글 + "판단 기록 보기" 한 줄. 펼쳐도 링크 위치는 그대로 */
+.sim-details-bar {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--sp-6);
+}
+
 .sim-details-panel > .sim-note:first-child {
   margin-top: var(--sp-2);
 }

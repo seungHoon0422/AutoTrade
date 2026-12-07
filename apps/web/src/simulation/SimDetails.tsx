@@ -1,10 +1,11 @@
 import { useId, useState } from "react";
+import { Link } from "react-router-dom";
 import type { Run } from "../api";
 import Button from "../components/Button";
 import { formatDate } from "../format";
 import { TEXT } from "./simText";
 
-/** 종목과 규칙 펼치기. 숙련은 펼친 채, 입문·중급은 접힌 채 시작. 상태 저장 없음 (S3a.design 2-3) */
+/** 종목과 규칙 펼치기 + 판단 기록 링크(S4). 숙련은 펼친 채, 입문·중급은 접힌 채 시작. 상태 저장 없음 (S3a.design 2-3) */
 export default function SimDetails({ run, initiallyOpen }: { run: Run; initiallyOpen: boolean }) {
   const [open, setOpen] = useState(initiallyOpen);
   const panelId = useId();
@@ -14,9 +15,14 @@ export default function SimDetails({ run, initiallyOpen }: { run: Run; initially
 
   return (
     <div className="sim-details">
-      <Button variant="text" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((v) => !v)}>
-        {open ? TEXT.detailsHide : TEXT.detailsShow}
-      </Button>
+      <div className="sim-details-bar">
+        <Button variant="text" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((v) => !v)}>
+          {open ? TEXT.detailsHide : TEXT.detailsShow}
+        </Button>
+        <Link to={`/decisions?run=${run.id}`} className="btn btn--text btn--blue">
+          {TEXT.decisionsLink}
+        </Link>
+      </div>
       <div id={panelId} className="sim-details-panel" hidden={!open}>
         <p className="sim-note">{TEXT.symbolsLine(formatDate(period.start, true), symbols.length)}</p>
         <table className="basis-table agent-table--locked">
