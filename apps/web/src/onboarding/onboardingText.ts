@@ -1,21 +1,20 @@
-/** 온보딩 문구와 enum→라벨 맵 (docs/steps/S1.md "문구 전체"). */
+/** 성향 진단 문구와 enum→라벨 맵 (docs/steps/S1.md "문구 전체", S2.design.md 6절 고침). */
 import type { Experience, KeyValueKey, Market, Profile, Risk } from "../api";
 
 export const TEXT = {
-  pageTitle: "온보딩",
-  loading: "불러오는 중",
+  pageTitle: "성향 진단",
+  loading: "불러오고 있어요",
   error: "서버에 연결하지 못했어요.",
-  retry: "재시도",
+  retry: "다시 시도",
   back: "이전",
-  submit: "생성",
-  submitting: "생성 중",
-  resultHeading: (version: number) => `에이전트 v${version}`,
-  createdSuffix: "생성",
+  submit: "만들기",
+  submitting: "만드는 중",
+  resultHeading: "진단 결과",
   basisShow: "근거 보기",
   basisHide: "근거 접기",
-  basisHeaders: { base: "성향 기본", adj: "보정", result: "결과" },
+  basisHeaders: { base: "기본", adj: "조정", result: "결과" },
   none: "—",
-  harnessLink: "하네스 보기",
+  agentLink: "내 에이전트 보기",
 } as const;
 
 export const EXPERIENCE_LABEL: Record<Experience, string> = {
@@ -74,9 +73,9 @@ export const QUESTIONS = [
 }[];
 
 export const KEY_VALUES: readonly { key: KeyValueKey; label: string; unit: string; sub: string }[] = [
-  { key: "max_positions", label: "최대 보유 종목", unit: "개", sub: "동시에" },
-  { key: "position_size_pct", label: "1회 매수 금액", unit: "%", sub: "모의 총자산 대비" },
-  { key: "stop_loss_pct", label: "손절 기준", unit: "%", sub: "산 값보다 내리면 판매" },
+  { key: "position_size_pct", label: "1회 매수 비중", unit: "%", sub: "계좌에서 한 종목에 넣는 몫이에요" },
+  { key: "max_positions", label: "최대 보유 종목", unit: "개", sub: "동시에 이만큼까지 들고 있어요" },
+  { key: "stop_loss_pct", label: "손절 기준", unit: "%", sub: "산 값보다 이만큼 내리면 팔아요" },
 ];
 
 export const ADJ_UNIT = "%p";

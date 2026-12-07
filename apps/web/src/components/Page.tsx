@@ -1,10 +1,10 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import "./Page.css";
 
-/** 탭 제목: "{title} · autoTrade" */
+/** 탭 제목: "{title} - autoTrade" (가운뎃점 금지, DESIGN.md 문구) */
 export function usePageTitle(title: string) {
   useEffect(() => {
-    document.title = `${title} · autoTrade`;
+    document.title = `${title} - autoTrade`;
   }, [title]);
 }
 

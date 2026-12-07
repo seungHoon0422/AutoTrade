@@ -26,6 +26,19 @@ export interface Agent {
   basis: Record<KeyValueKey, Basis>;
 }
 
+/** 에이전트가 고칠 수 없는 설정. guardrails/defaults.yaml 읽기 전용 (D21) */
+export interface Locked {
+  mode: "paper" | "live";
+  /** 아직 없으면 null. 숫자 형식은 손실 한도를 만드는 스텝에서 정한다 */
+  loss_limit: number | string | null;
+}
+
+/** 현재 버전 + 하네스 파일 원문 {경로: DB 저장 텍스트} + 잠긴 설정 (D19·D21) */
+export interface Harness extends Agent {
+  files: Record<string, string>;
+  locked: Locked;
+}
+
 const TIMEOUT_MS = 8000;
 
 async function request(path: string, init: RequestInit = {}): Promise<Response> {
@@ -44,6 +57,14 @@ export async function getAgent(): Promise<Agent | null> {
   if (!res.ok) throw new Error(`GET /api/agent ${res.status}`);
   const data = (await res.json()) as { agent: Agent | null };
   return data.agent;
+}
+
+/** 현재 버전 + 파일 원문. 미진단이면 null. 오류 규칙은 getAgent와 같다. */
+export async function getHarness(): Promise<Harness | null> {
+  const res = await request("/api/agent/harness");
+  if (!res.ok) throw new Error(`GET /api/agent/harness ${res.status}`);
+  const data = (await res.json()) as { harness: Harness | null };
+  return data.harness;
 }
 
 /** v1 생성. 201 → 응답 agent, 409(이미 있음) → GET으로 현재 agent. 그 밖은 throw. */

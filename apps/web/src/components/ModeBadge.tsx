@@ -4,7 +4,7 @@ import "./ModeBadge.css";
 export type Mode = "paper";
 
 const LABEL: Record<Mode, { text: string; title: string }> = {
-  paper: { text: "모의", title: "실제 주문 없음" },
+  paper: { text: "모의", title: "실제 돈으로는 주문하지 않아요" },
 };
 
 export default function ModeBadge({ mode }: { mode: Mode }) {

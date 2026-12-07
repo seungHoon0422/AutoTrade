@@ -15,6 +15,7 @@
   /* 글꼴 */
   --font-sans: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, system-ui,
     "Apple SD Gothic Neo", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; /* 하네스 원문 상자 전용 */
   --fs-28: 28px;
   --lh-28: 36px;
   --fs-20: 20px;

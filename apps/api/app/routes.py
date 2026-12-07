@@ -1,4 +1,4 @@
-"""S1 API: POST /api/onboarding, GET /api/agent (D11·D12·D13)."""
+"""API: POST /api/onboarding, GET /api/agent, GET /api/agent/harness (D11·D12·D13·D16~D19·D21)."""
 from __future__ import annotations
 
 import json
@@ -8,7 +8,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from . import harness_builder
+from . import guardrails, harness_builder
 from .db import LOCAL_USER_ID, connect, utc_now
 
 router = APIRouter(prefix="/api")
@@ -25,27 +25,32 @@ class OnboardingIn(BaseModel):
     market: Literal["kr", "us"]
 
 
-def _current_agent(conn: sqlite3.Connection, user_id: int) -> dict[str, Any] | None:
+def _current_agent(
+    conn: sqlite3.Connection, user_id: int, with_files: bool = False
+) -> dict[str, Any] | None:
+    """최신 버전 한 행만 읽는다. profile·basis는 생성 시점 스냅샷(meta)에서만 (D16·D17)."""
     row = conn.execute(
         """
-        SELECT hv.version, hv.created_at, hv.files, u.experience, u.risk, u.market
-        FROM harness_versions hv JOIN users u ON u.id = hv.user_id
-        WHERE hv.user_id = ?
-        ORDER BY hv.version DESC LIMIT 1
+        SELECT version, created_at, files, meta FROM harness_versions
+        WHERE user_id = ?
+        ORDER BY version DESC LIMIT 1
         """,
         (user_id,),
     ).fetchone()
     if row is None:
         return None
-    profile = {"experience": row["experience"], "risk": row["risk"], "market": row["market"]}
     files = json.loads(row["files"])
-    return {
+    meta = json.loads(row["meta"])
+    agent: dict[str, Any] = {
         "version": row["version"],
         "created_at": row["created_at"],
-        "profile": profile,
-        "key_values": harness_builder.key_values(files),
-        "basis": harness_builder.basis(profile),
+        "profile": meta["profile"],
+        "key_values": harness_builder.key_values(files),  # 저장된 strategy.yaml에서
+        "basis": meta["basis"],  # 저장값. harness_builder.basis() 재계산 금지
     }
+    if with_files:
+        agent["files"] = files  # DB 저장 텍스트 그대로 (D19)
+    return agent
 
 
 @router.get("/agent")
@@ -57,10 +62,24 @@ def get_agent(user_id: int = Depends(current_user_id)) -> dict[str, Any]:
         conn.close()
 
 
+@router.get("/agent/harness")
+def get_harness(user_id: int = Depends(current_user_id)) -> dict[str, Any]:
+    """현재 버전 + 파일 원문 + 잠긴 설정. 미진단이면 null (D11·D19·D21)."""
+    conn = connect()
+    try:
+        harness = _current_agent(conn, user_id, with_files=True)
+    finally:
+        conn.close()
+    if harness is not None:
+        harness["locked"] = guardrails.locked()  # guardrails/defaults.yaml 읽기 전용
+    return {"harness": harness}
+
+
 @router.post("/onboarding", status_code=201)
 def post_onboarding(body: OnboardingIn, user_id: int = Depends(current_user_id)) -> dict[str, Any]:
     profile = body.model_dump()
     files = harness_builder.build_files(profile)
+    meta = {"profile": profile, "basis": harness_builder.basis(profile)}  # 생성 시점 스냅샷 (D16)
     conn = connect()
     try:
         exists = conn.execute(
@@ -69,17 +88,23 @@ def post_onboarding(body: OnboardingIn, user_id: int = Depends(current_user_id))
         if exists:
             raise HTTPException(status_code=409, detail="agent_exists")
         try:
-            with conn:  # 한 트랜잭션: 프로필 UPDATE + v1 INSERT
+            with conn:  # 한 트랜잭션: 현재 프로필 UPDATE + v1 INSERT (응답 profile은 meta에서)
                 conn.execute(
                     "UPDATE users SET experience = ?, risk = ?, market = ? WHERE id = ?",
                     (profile["experience"], profile["risk"], profile["market"], user_id),
                 )
                 conn.execute(
                     """
-                    INSERT INTO harness_versions (user_id, version, parent_id, source, files, created_at)
-                    VALUES (?, 1, NULL, 'onboarding', ?, ?)
+                    INSERT INTO harness_versions
+                      (user_id, version, parent_id, source, files, meta, created_at)
+                    VALUES (?, 1, NULL, 'onboarding', ?, ?, ?)
                     """,
-                    (user_id, json.dumps(files, ensure_ascii=False, sort_keys=True), utc_now()),
+                    (
+                        user_id,
+                        json.dumps(files, ensure_ascii=False, sort_keys=True),
+                        json.dumps(meta, ensure_ascii=False, sort_keys=True),
+                        utc_now(),
+                    ),
                 )
         except sqlite3.IntegrityError:  # 동시 요청으로 v1이 먼저 생긴 경우
             raise HTTPException(status_code=409, detail="agent_exists") from None

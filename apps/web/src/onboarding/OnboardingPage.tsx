@@ -132,7 +132,7 @@ export default function OnboardingPage() {
   if (phase === "result" && agent) {
     return (
       <div className="onb-col onb-col--result">
-        <Page title={TEXT.pageTitle} heading={TEXT.resultHeading(agent.version)} focusKey="result">
+        <Page title={TEXT.pageTitle} heading={TEXT.resultHeading} focusKey="result">
           <AgentResult agent={agent} />
         </Page>
       </div>

@@ -1,0 +1,229 @@
+/* 내 에이전트 — .container 안 왼쪽 정렬, 성향 진단 결과와 같은 폭 */
+.agent-col {
+  max-width: var(--result-max);
+  min-width: 0;
+}
+
+/* 불러오기·오류·빈 상태: h1 아래 8 */
+.agent-status {
+  margin-top: var(--sp-2);
+}
+
+.agent-muted {
+  margin-bottom: 0;
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  font-weight: var(--fw-400);
+  color: var(--ink-500);
+}
+
+.agent-start {
+  margin-top: var(--sp-6);
+}
+
+/* 공통: h2 + 보조 줄 + 작은 라벨 */
+.agent-h2 {
+  margin: 0;
+  font-size: var(--fs-20);
+  line-height: var(--lh-20);
+  font-weight: var(--fw-600);
+  color: var(--ink-900);
+}
+
+.agent-note,
+.agent-label {
+  margin: 0;
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  font-weight: var(--fw-400);
+  color: var(--ink-500);
+}
+
+.agent-note {
+  margin-top: var(--sp-1);
+}
+
+/* 금액 블록 */
+.agent-money {
+  margin-top: var(--sp-8);
+}
+
+.agent-h2-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  column-gap: var(--sp-4);
+}
+
+.agent-edit {
+  margin-top: var(--sp-1);
+}
+
+.agent-edit-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.agent-edit-field {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.agent-edit-input {
+  width: calc(var(--control-min-w) + var(--sp-10));
+  min-width: 0;
+  height: var(--control-h);
+  padding: 0 var(--sp-3);
+  font: inherit;
+  font-size: var(--fs-20);
+  line-height: var(--lh-20);
+  font-weight: var(--fw-600);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--ink-900);
+  background: var(--bg);
+  border: var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.agent-edit-unit {
+  flex: none;
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  color: var(--ink-500);
+}
+
+.agent-loss {
+  display: grid;
+  row-gap: var(--sp-1);
+  margin-top: var(--sp-6);
+}
+
+.agent-big {
+  margin: 0;
+  font-size: var(--fs-28);
+  line-height: var(--lh-28);
+  font-weight: var(--fw-700);
+  color: var(--ink-900);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 투자·현금 막대: 무채색만 (파랑은 행동, 상승·하락색은 실제 손익 전용) */
+.agent-bar-group {
+  margin-top: var(--sp-6);
+}
+
+.agent-bar {
+  display: flex;
+  height: var(--sp-2);
+  margin-top: var(--sp-2);
+  background: var(--line);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.agent-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--ink-900);
+}
+
+.agent-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: var(--sp-4);
+  margin-top: var(--sp-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-legend-label {
+  margin-right: var(--sp-1);
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--ink-500);
+}
+
+.agent-legend-value {
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  font-weight: var(--fw-600);
+  color: var(--ink-900);
+}
+
+/* 고칠 수 있는 것 / 고칠 수 없는 것 */
+.agent-section {
+  margin-top: var(--sp-10);
+}
+
+.agent-table {
+  margin-top: var(--sp-4);
+}
+
+.agent-table .agent-strong {
+  font-weight: var(--fw-600);
+}
+
+/* 머리 없는 표: 첫 행 위에도 선 */
+.agent-table--locked tbody tr:first-child > * {
+  border-top: var(--border);
+}
+
+/* 원문: 위 40에 선, 그 아래 토글 */
+.agent-raw-section {
+  margin-top: var(--sp-10);
+  border-top: var(--border);
+}
+
+.agent-raw-list {
+  margin-top: var(--sp-2);
+}
+
+.agent-raw-file + .agent-raw-file {
+  margin-top: var(--sp-6);
+}
+
+.agent-raw-name {
+  margin: 0;
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  font-weight: var(--fw-600);
+  color: var(--ink-900);
+}
+
+/* 원문 상자: 저장 텍스트 그대로. 넘침은 상자 안에서만 */
+.agent-raw {
+  max-width: 100%;
+  min-width: 0;
+  margin: var(--sp-2) 0 0;
+  padding: var(--sp-4);
+  font-family: var(--font-mono);
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--ink-900);
+  background: var(--bg-sub);
+  border-radius: var(--radius-sm);
+  tab-size: 2;
+  white-space: pre;
+  overflow-x: auto;
+}
+
+.agent-raw--wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 767px) {
+  .agent-edit-field {
+    flex: 1 1 auto;
+  }
+
+  .agent-edit-input {
+    flex: 1 1 auto;
+    width: auto;
+  }
+}

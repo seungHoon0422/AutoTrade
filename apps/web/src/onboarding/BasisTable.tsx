@@ -32,7 +32,7 @@ export default function BasisTable({ agent }: { agent: Agent }) {
                 {kv.unit}
               </td>
               <td>
-                {source ? (
+                {source && b.adj !== 0 ? (
                   <>
                     <span className="basis-adj">{formatAdj(b.adj)}</span>
                     <span className="basis-source">
