@@ -161,3 +161,26 @@
     padding-left: 0;
   }
 }
+
+/* S6b 되돌리기: 펼침 맨 아래, 모의매매 덩어리 아래 24, 내용 열 시작 (라벨 열 + 간격) */
+.hist-rollback {
+  margin-top: var(--sp-6);
+  padding-left: calc(var(--prop-label-w) + var(--sp-4));
+}
+
+.hist-same {
+  margin-bottom: 0;
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--ink-500);
+}
+
+@media (max-width: 767px) {
+  .hist-rollback {
+    padding-left: 0;
+  }
+
+  .hist-rollback .auto-confirm-buttons {
+    flex-wrap: nowrap;
+  }
+}

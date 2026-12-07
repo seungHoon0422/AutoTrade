@@ -313,3 +313,22 @@ export async function getHistory(): Promise<HistoryItem[]> {
   if (!res.ok) throw new Error(`GET /api/agent/history ${res.status}`);
   return ((await res.json()) as { versions: HistoryItem[] }).versions;
 }
+
+/** 되돌릴 규칙이 지금 규칙과 같음 (409 no_change) */
+export class NoChangeError extends Error {}
+
+/** 되돌리기 (S6b): 그 버전 규칙을 그대로 새 버전으로. 201 → 지금 에이전트.
+ * 409 no_change → NoChangeError. 그 밖의 409(no_agent·invalid_target)·5xx·네트워크는 throw. */
+export async function postRollback(toVersion: number): Promise<Agent> {
+  const res = await request("/api/agent/rollback", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ to_version: toVersion }),
+  });
+  if (res.status === 201) return ((await res.json()) as { agent: Agent }).agent;
+  if (res.status === 409) {
+    const detail = await detailOf(res);
+    if (detail === "no_change") throw new NoChangeError(detail);
+  }
+  throw new Error(`POST /api/agent/rollback ${res.status}`);
+}

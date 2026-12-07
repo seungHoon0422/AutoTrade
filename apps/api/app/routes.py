@@ -1,6 +1,6 @@
 """API: POST /api/onboarding, GET /api/agent, GET /api/agent/harness, POST /api/runs, GET /api/runs/latest,
 GET /api/runs/{id}, GET /api/proposals/latest, POST /api/proposals/{id}/reject·/validate·/approve,
-PUT /api/settings/auto-apply, GET /api/agent/history (D11·D12·D13·D16~D19·D21·D32·D39·D42·D51·D53·D54·D55·D56·D62·D63)."""
+PUT /api/settings/auto-apply, GET /api/agent/history, POST /api/agent/rollback (D8·D11·D12·D13·D16~D19·D21·D32·D39·D42·D51·D53·D54·D55·D56·D62·D63)."""
 from __future__ import annotations
 
 import json
@@ -9,7 +9,7 @@ import sqlite3
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, StrictBool
+from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt
 
 from . import backtest, guardrails, harness_builder, prices, proposals, runs, user_settings, versions
 from .db import LOCAL_USER_ID, connect, utc_now
@@ -106,6 +106,31 @@ def get_history(user_id: int = Depends(current_user_id)) -> dict[str, Any]:
                 None if proposal_id is None else proposals.for_history(conn, user_id, proposal_id)
             )
         return {"versions": items}
+    finally:
+        conn.close()
+
+
+class RollbackIn(BaseModel):
+    """규칙을 바꾸는 입력이라 뜻이 하나여야 한다: "1"·true·키 누락·다른 키 → 422 (D63과 같은 이유)."""
+    model_config = ConfigDict(extra="forbid")
+    to_version: StrictInt
+
+
+@router.post("/agent/rollback", status_code=201)
+def post_rollback(body: RollbackIn, user_id: int = Depends(current_user_id)) -> dict[str, Any]:
+    """되돌리기: 대상 버전 files 그대로 새 버전 (S6b, D8·D54). 사용자가 누를 때만.
+    409 no_agent / invalid_target(없는 버전, 지금 버전) / no_change(files가 지금과 같음)."""
+    conn = connect()
+    try:
+        if versions.current(conn, user_id) is None:
+            raise HTTPException(status_code=409, detail="no_agent")
+        try:
+            versions.rollback(conn, user_id, body.to_version)
+        except versions.InvalidTarget:
+            raise HTTPException(status_code=409, detail="invalid_target") from None
+        except versions.NoChange:
+            raise HTTPException(status_code=409, detail="no_change") from None
+        return {"agent": _current_agent(conn, user_id)}
     finally:
         conn.close()
 

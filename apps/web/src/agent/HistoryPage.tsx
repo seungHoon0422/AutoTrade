@@ -11,9 +11,10 @@ import { Cell } from "../proposals/CompareRow";
 import { capitalOf } from "../proposals/compare";
 import { TEXT as SIM_TEXT } from "../simulation/simText";
 import { TEXT } from "./historyText";
+import RollbackRow from "./RollbackRow";
 import "../components/Button.css";
 import "../onboarding/onboarding.css"; // .result-time, .basis-table
-import "./agent.css"; // .agent-col, .agent-status, .agent-muted, .agent-start, .agent-note
+import "./agent.css"; // .agent-col, .agent-status, .agent-muted, .agent-start, .agent-note, .auto-confirm-*
 import "../simulation/simulation.css"; // .sim-up, .sim-down, .sim-sr, .sim-nowrap
 import "../proposals/proposals.css"; // .prop-row, .prop-table, .prop-compare
 import "./history.css";
@@ -31,6 +32,7 @@ function kvOf(key: KeyValueKey) {
 
 function whatOf(item: HistoryItem): string {
   if (item.source === "onboarding") return TEXT.firstRule;
+  if (item.source === "rollback") return item.rollback_to === null ? "" : TEXT.rollbackWhat(item.rollback_to);
   const change = item.changes[0];
   if (!change) return "";
   const kv = kvOf(change.key);
@@ -51,6 +53,8 @@ export default function HistoryPage() {
   const [retrying, setRetrying] = useState(false);
   const [items, setItems] = useState<HistoryItem[]>([]);
   const [runState, setRunState] = useState<RunState>("idle");
+  /** 되돌린 뒤 새 맨 위 줄 버튼으로 포커스를 옮길 때마다 +1 */
+  const [focusTop, setFocusTop] = useState(0);
   const busy = useRef(false);
   const alive = useRef(true);
 
@@ -98,6 +102,24 @@ export default function HistoryPage() {
     }
   }
 
+  /** 되돌린 뒤 (S6b): 이력 다시 읽기 → 새 맨 위 줄 펼침(?v= replace) → 포커스 그 줄 버튼. 알림 문장 없음.
+   * 다시 읽기가 실패하면 load()가 서버 꺼짐 상태로 바꾼다 */
+  const afterRollback = useCallback(async () => {
+    try {
+      const next = await getHistory();
+      if (!alive.current) return;
+      setItems(next);
+      setPhase(next.length ? "ready" : "empty");
+      setRunState("idle");
+      if (next.length) {
+        setParams({ v: String(next[0].version) }, { replace: true });
+        setFocusTop((n) => n + 1);
+      }
+    } catch {
+      if (alive.current) setPhase("error");
+    }
+  }, [setParams]);
+
   const openVersion = parseVersion(params.get("v"));
 
   // 펼침 ?v={버전}, 같은 줄을 다시 누르면 접음. 뒤로 가기가 쌓이지 않게 replace. focus는 옮기지 않는다
@@ -138,6 +160,9 @@ export default function HistoryPage() {
           onToggle={toggle}
           runState={runState}
           onRun={runNow}
+          onRollback={afterRollback}
+          onReload={load}
+          focusTop={focusTop}
         />
       </>
     );
@@ -158,12 +183,21 @@ interface ListProps {
   onToggle: (version: number) => void;
   runState: RunState;
   onRun: () => void;
+  onRollback: () => Promise<void>;
+  onReload: () => Promise<void>;
+  /** 바뀔 때마다 맨 위 줄 버튼에 포커스 (0이면 그대로) */
+  focusTop: number;
 }
 
 /** 선 목록 + 누른 줄 바로 아래 펼침 (S4와 같은 모양). 한 번에 하나만 */
-function HistoryList({ items, openVersion, onToggle, runState, onRun }: ListProps) {
+function HistoryList({ items, openVersion, onToggle, runState, onRun, onRollback, onReload, focusTop }: ListProps) {
   const baseId = useId();
   const openRef = useRef<HTMLLIElement>(null);
+  const topRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (focusTop > 0) topRef.current?.focus();
+  }, [focusTop]);
 
   // 처음 열 때 주소의 v가 있으면 그 줄을 화면 안으로 (focus는 h1 그대로). 누를 때는 스크롤하지 않는다
   useEffect(() => {
@@ -181,6 +215,7 @@ function HistoryList({ items, openVersion, onToggle, runState, onRun }: ListProp
         return (
           <li key={item.version} className="hist-item" ref={open ? openRef : undefined}>
             <button
+              ref={i === 0 ? topRef : undefined}
               type="button"
               className="hist-row"
               aria-expanded={open}
@@ -192,7 +227,17 @@ function HistoryList({ items, openVersion, onToggle, runState, onRun }: ListProp
               <span className="hist-amount">{item.after ? formatWon(item.after.final_krw) : ""}</span>
             </button>
             <div id={panelId} className="hist-panel" role="region" aria-label={`${day} ${who}`} hidden={!open}>
-              {open && <HistoryDetail item={item} isCurrent={i === 0} runState={runState} onRun={onRun} />}
+              {open && (
+                <HistoryDetail
+                  item={item}
+                  current={items[0]}
+                  target={item.rollback_to === null ? undefined : items.find((v) => v.version === item.rollback_to)}
+                  runState={runState}
+                  onRun={onRun}
+                  onRollback={onRollback}
+                  onReload={onReload}
+                />
+              )}
             </div>
           </li>
         );
@@ -207,25 +252,32 @@ function stepText(item: HistoryItem, kind: "checked" | "found"): string {
 
 interface DetailProps {
   item: HistoryItem;
-  /** 맨 위 줄 = 지금 규칙. 결과가 없을 때 "돌려 보기"는 이 줄에만 */
-  isCurrent: boolean;
+  /** 맨 위 줄 = 지금 규칙. 결과가 없을 때 "돌려 보기"는 이 줄에만, "되돌리기"는 이 줄이 아닐 때만 */
+  current: HistoryItem;
+  /** 되돌린 줄이면 대상 줄 (그때 결과) */
+  target: HistoryItem | undefined;
   runState: RunState;
   onRun: () => void;
+  onRollback: () => Promise<void>;
+  onReload: () => Promise<void>;
 }
 
-/** 펼침: 시각 → 판단 과정(또는 처음 규칙) → 검증 → 모의매매. 없는 덩어리는 줄 자체를 그리지 않는다 */
-function HistoryDetail({ item, isCurrent, runState, onRun }: DetailProps) {
+/** 펼침: 시각 → 판단 과정(또는 처음 규칙, 되돌린 줄은 바뀐 값 → 그때 결과) → 검증 → 모의매매 → 되돌리기.
+ * 없는 덩어리는 줄 자체를 그리지 않는다 */
+function HistoryDetail({ item, current, target, runState, onRun, onRollback, onReload }: DetailProps) {
   const p = item.proposal;
   const change = item.changes[0];
   const evidence = p?.evidence[0];
   const validation = p?.validation ?? null;
   const onboarding = item.source === "onboarding";
+  const rolledBack = item.source === "rollback";
+  const isCurrent = item.version === current.version;
 
   return (
     <>
       <p className="result-time hist-time">
         <time dateTime={item.created_at}>{formatLocal(item.created_at)}</time>
-        {onboarding ? TEXT.createdSuffix : TEXT.changedSuffix}
+        {onboarding ? TEXT.createdSuffix : rolledBack ? TEXT.rolledBackSuffix : TEXT.changedSuffix}
       </p>
       <dl className="hist-dl">
         {onboarding && (
@@ -238,6 +290,22 @@ function HistoryDetail({ item, isCurrent, runState, onRun }: DetailProps) {
                   {TEXT.diagnosisLink}
                 </Link>
               </p>
+            </dd>
+          </div>
+        )}
+        {rolledBack && item.changes.length > 0 && (
+          <div className="prop-row hist-pair hist-pair--group">
+            <dt>{TEXT.rowChanged}</dt>
+            <dd>
+              <ChangesTable changes={item.changes} keyValues={item.key_values} />
+            </dd>
+          </div>
+        )}
+        {rolledBack && target?.after && (
+          <div className="prop-row hist-pair hist-pair--group">
+            <dt>{TEXT.rowThen}</dt>
+            <dd>
+              <RunResult after={target.after} link={false} />
             </dd>
           </div>
         )}
@@ -305,7 +373,49 @@ function HistoryDetail({ item, isCurrent, runState, onRun }: DetailProps) {
           </dd>
         </div>
       </dl>
+      {!isCurrent && (
+        <RollbackRow item={item} now={current.key_values} onDone={onRollback} onReload={onReload} />
+      )}
     </>
+  );
+}
+
+/** 되돌린 줄 바뀐 값. 키 하나면 ChangeTable(금액 줄 포함), 여럿이면 키마다 한 줄 (S5a ChangeTable 규칙) */
+function ChangesTable({ changes, keyValues }: { changes: HistoryItem["changes"]; keyValues: HistoryItem["key_values"] }) {
+  if (changes.length === 1) return <ChangeTable change={changes[0]} keyValues={keyValues} approved />;
+  return (
+    <table className="basis-table prop-table">
+      <caption className="sim-sr">{TEXT.rowChanged}</caption>
+      <thead>
+        <tr>
+          <td />
+          <th scope="col">{TEXT.colBefore}</th>
+          <th scope="col">{TEXT.colAfter}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {changes.map((c) => {
+          const kv = kvOf(c.key);
+          const unit = kv?.unit ?? "";
+          return (
+            <tr key={c.key}>
+              <th scope="row">
+                {kv?.label ?? c.key}
+                <span className="basis-source">{kv?.sub}</span>
+              </th>
+              <td className="prop-now">
+                {c.from}
+                {unit}
+              </td>
+              <td className="prop-next">
+                {c.to}
+                {unit}
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }
 
@@ -329,7 +439,7 @@ function RulesTable({ keyValues }: { keyValues: HistoryItem["key_values"] }) {
 }
 
 /** 그 규칙으로 돌린 가장 최근 모의매매 한 칸. 색은 손익 숫자에만 */
-function RunResult({ after }: { after: NonNullable<HistoryItem["after"]> }) {
+function RunResult({ after, link = true }: { after: NonNullable<HistoryItem["after"]>; link?: boolean }) {
   const { final_krw, pnl_krw, pnl_pct } = after;
   const tone = pnl_krw > 0 ? "hist-pnl sim-up" : pnl_krw < 0 ? "hist-pnl sim-down" : "hist-pnl";
   const pct = pnl_krw === 0 ? 0 : Math.sign(pnl_krw) * Math.abs(pnl_pct);
@@ -350,11 +460,13 @@ function RunResult({ after }: { after: NonNullable<HistoryItem["after"]> }) {
         </span>
         <span className="sim-sr">{spoken}</span>
       </p>
-      <p className="hist-link">
-        <Link to={`/decisions?run=${after.run_id}`} className="btn btn--text btn--blue">
-          {TEXT.decisionsLink}
-        </Link>
-      </p>
+      {link && (
+        <p className="hist-link">
+          <Link to={`/decisions?run=${after.run_id}`} className="btn btn--text btn--blue">
+            {TEXT.decisionsLink}
+          </Link>
+        </p>
+      )}
     </>
   );
 }

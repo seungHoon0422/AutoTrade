@@ -2,7 +2,7 @@
 
 append()는 호출하는 쪽 트랜잭션 안에서 부른다. 기존 행은 UPDATE·DELETE 없음, 지금 버전 = 최대 version.
 INSERT INTO harness_versions는 routes.py(진단 v1)와 이 파일뿐 (테스트로 강제).
-S6a history(): 이력 읽기.
+S6a history(): 이력 읽기. S6b rollback(): 되돌리기 (append 한 곳을 탄다).
 """
 from __future__ import annotations
 
@@ -12,6 +12,14 @@ from typing import Any
 
 from . import harness_builder
 from .db import utc_now
+
+
+class InvalidTarget(Exception):
+    """되돌릴 버전이 없거나(남의 것 포함) 지금 버전."""
+
+
+class NoChange(Exception):
+    """대상 files가 지금 files와 같음."""
 
 
 def _dumps(value: Any) -> str:
@@ -51,6 +59,36 @@ def append(
         "SELECT id, version, parent_id, source, files, meta, created_at FROM harness_versions WHERE id = ?",
         (new_id,),
     ).fetchone()
+
+
+def rollback(conn: sqlite3.Connection, user_id: int, to_version: int) -> sqlite3.Row:
+    """대상 버전 files를 글자 그대로 복사한 새 버전 (D8·D54, S5a.arch 5절). 기존 행 불변.
+
+    meta = 대상 profile·basis + rollback_to + by='user'. 열린 제안은 append()가 같은 트랜잭션에서 만료.
+    부르기 전에 에이전트가 있어야 한다(없으면 ValueError). InvalidTarget / NoChange.
+    """
+    now = current(conn, user_id)
+    if now is None:
+        raise ValueError("no agent")
+    target = conn.execute(
+        "SELECT version, files, meta FROM harness_versions WHERE user_id = ? AND version = ?",
+        (user_id, to_version),
+    ).fetchone()
+    if target is None or target["version"] == now["version"]:
+        raise InvalidTarget()
+    if target["files"] == now["files"]:
+        raise NoChange()
+    files = json.loads(target["files"])
+    if _dumps(files) != target["files"]:  # 저장 형식이 다르면 글자 그대로가 깨진다 (D54)
+        raise InvalidTarget()
+    target_meta = json.loads(target["meta"])
+    meta = {"profile": target_meta["profile"], "basis": target_meta["basis"],
+            "rollback_to": to_version, "by": "user"}
+    try:
+        with conn:
+            return append(conn, user_id, files, "rollback", meta)
+    except sqlite3.IntegrityError:  # 동시 요청으로 같은 번호가 먼저 생김 → 롤백됨
+        raise InvalidTarget() from None
 
 
 def _expire_open(

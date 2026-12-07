@@ -1,4 +1,4 @@
-/** 변경 이력 화면 문구 전부 (docs/steps/S6a.design.md 5절).
+/** 변경 이력 화면 문구 전부 (docs/steps/S6a.design.md 5절, 되돌리기 S6b.design.md 4절).
  * 확인한 것, 찾은 것은 서버가 제안을 만든 때 저장한 글자를 그대로 쓴다 (D50). */
 import type { HistoryItem } from "../api";
 
@@ -11,7 +11,7 @@ export const TEXT = {
   noAgent: "에이전트가 아직 없어요.",
   startOnboarding: "진단 시작",
 
-  /** 누가 (S6b 되돌리기 문구는 S6b에서) */
+  /** 누가 */
   who: (item: HistoryItem): string =>
     item.source === "onboarding"
       ? "진단으로 만들었어요"
@@ -19,12 +19,16 @@ export const TEXT = {
         ? item.by === "auto"
           ? "자동으로 바꿨어요"
           : "직접 승인했어요"
-        : "",
+        : "직접 되돌렸어요",
   /** 무엇 (제안) "손절 기준 10%에서 12%로". 단위 %, 개 모두 "로" */
   what: (label: string, from: string, to: string) => `${label} ${from}에서 ${to}로`,
   firstRule: "처음 규칙",
 
+  /** 무엇 (되돌리기) "처음 규칙으로" */
+  rollbackWhat: (version: number) => `${ordinal(version)} 규칙으로`,
+
   changedSuffix: "에 바꿨어요",
+  rolledBackSuffix: "에 되돌렸어요",
   createdSuffix: "에 만들었어요",
 
   rowChecked: "확인한 것",
@@ -44,6 +48,25 @@ export const TEXT = {
   running: "시세를 받고 있어요",
   pricesFailed: "시세를 받지 못했어요.",
   diagnosisLink: "진단 결과 보기",
+
+  /** 되돌리기 (S6b) */
+  rowChanged: "바뀐 값",
+  rowThen: "그때 결과",
+  rollback: "되돌리기",
+  rollbackCancel: "취소",
+  /** 바뀌는 값은 "손절 기준은 12%에서 10%로"처럼 이미 이어 붙인 것. 설정 이름 셋 모두 받침으로 끝나 "은" */
+  rollbackConfirm: (version: number, changed: string[]) =>
+    `${ordinal(version)} 규칙으로 되돌릴까요? ${changed.join(", ")} 바뀌어요.`,
+  rollbackChange: (label: string, from: string, to: string) => `${label}은 ${from}에서 ${to}로`,
+  sameAsNow: "지금 규칙과 같아요.",
+  rollbackFailed: "되돌리지 못했어요.",
 } as const;
+
+const ORDINALS = ["처음", "두 번째", "세 번째", "네 번째", "다섯 번째", "여섯 번째", "일곱 번째", "여덟 번째", "아홉 번째", "열 번째"];
+
+/** 서수 = 버전 번호 (1 처음 … 10 열 번째, 11부터 "11번째"). 버전 코드는 화면에 쓰지 않는다 */
+export function ordinal(version: number): string {
+  return ORDINALS[version - 1] ?? `${version}번째`;
+}
 
 export const HISTORY_PATH = "/agent/history";
