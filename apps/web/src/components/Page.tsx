@@ -1,10 +1,53 @@
-import { useEffect } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import "./Page.css";
 
-export default function Page({ title }: { title: string }) {
+/** 탭 제목: "{title} · autoTrade" */
+export function usePageTitle(title: string) {
   useEffect(() => {
     document.title = `${title} · autoTrade`;
   }, [title]);
+}
 
-  return <h1 className="page-title">{title}</h1>;
+interface PageProps {
+  /** document.title 용 */
+  title: string;
+  /** h1 문구. 기본값 title */
+  heading?: string;
+  /** "question"이면 767px 이하에서 20으로 줄인다 */
+  headingSize?: "default" | "question";
+  headingId?: string;
+  /** 값이 바뀔 때마다(처음 포함) h1에 focus — 화면 읽기 프로그램용. 없으면 focus 이동 안 함 */
+  focusKey?: string;
+  /** h1 위에 놓는 요소 (예: 진행 줄) */
+  lead?: ReactNode;
+  children?: ReactNode;
+}
+
+export default function Page({
+  title,
+  heading,
+  headingSize = "default",
+  headingId,
+  focusKey,
+  lead,
+  children,
+}: PageProps) {
+  usePageTitle(title);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    if (focusKey !== undefined) headingRef.current?.focus();
+  }, [focusKey]);
+
+  const headingClass = headingSize === "question" ? "page-title page-title--question" : "page-title";
+
+  return (
+    <div className="page">
+      {lead}
+      <h1 ref={headingRef} id={headingId} className={headingClass} tabIndex={-1}>
+        {heading ?? title}
+      </h1>
+      {children}
+    </div>
+  );
 }

@@ -53,6 +53,11 @@
   --header-h: 56px;
   --touch-min: 44px;
   --menu-item-h: 48px;
+  --form-max: 480px; /* 온보딩 문항 열 */
+  --result-max: 720px; /* 온보딩 결과 열 */
+  --choice-h: 56px; /* 선택지 행 최소 높이 */
+  --control-h: 48px; /* 주 버튼 높이 */
+  --control-min-w: 120px; /* 주 버튼 최소 폭 (데스크톱) */
   --bp-md: 768px; /* 참고용. 미디어쿼리는 CSS 변수를 못 써서 768px / 767px 를 직접 쓴다. */
 
   /* 전환 */

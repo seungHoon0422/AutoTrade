@@ -1,0 +1,7 @@
+# 워크플로 — AI 수정 가능. 실행 모드(모의·실전)는 guardrails/
+steps:
+  - observe
+  - decide
+  - record
+report:
+  detail: ${report_detail}

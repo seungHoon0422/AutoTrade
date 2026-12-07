@@ -6,6 +6,7 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
+    proxy: { "/api": "http://127.0.0.1:8000" }, // localhost 쓰지 말 것(::1 해석)
   },
   preview: {
     port: 5173,
