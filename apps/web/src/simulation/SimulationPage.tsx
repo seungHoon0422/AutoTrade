@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
+  autoAppliedTo,
   getAgent,
   getLatestProposal,
   getLatestRun,
@@ -9,12 +10,14 @@ import {
   PricesUnavailableError,
   type Agent,
   type Conditions,
+  type Proposal,
   type Run,
 } from "../api";
 import Button from "../components/Button";
 import ErrorLine from "../components/ErrorLine";
 import Page from "../components/Page";
 import { formatLocal, formatWon } from "../format";
+import { TEXT as PROPOSAL_TEXT } from "../proposals/proposalText";
 import SimDetails from "./SimDetails";
 import SimResult from "./SimResult";
 import { TEXT } from "./simText";
@@ -38,8 +41,8 @@ export default function SimulationPage() {
   const [conditions, setConditions] = useState<Conditions | null>(null);
   const [run, setRun] = useState<Run | null>(null);
   const [runState, setRunState] = useState<RunState>("idle");
-  /** 기다리는 제안 링크. 부가 정보라 실패하면 링크만 숨긴다 (D56) */
-  const [waiting, setWaiting] = useState(false);
+  /** 최근 제안: 링크 판단용. 부가 정보라 실패하면 링크만 숨긴다 (D56·D64) */
+  const [latestProposal, setLatestProposal] = useState<Proposal | null>(null);
   const busy = useRef(false); // 두 번 눌러도 실행 1회
   const alive = useRef(true);
 
@@ -59,8 +62,8 @@ export default function SimulationPage() {
 
   const loadWaiting = useCallback(() => {
     getLatestProposal()
-      .then((p) => alive.current && setWaiting(isOpen(p)))
-      .catch(() => alive.current && setWaiting(false));
+      .then((p) => alive.current && setLatestProposal(p))
+      .catch(() => alive.current && setLatestProposal(null));
   }, []);
 
   useEffect(() => {
@@ -89,7 +92,7 @@ export default function SimulationPage() {
       if (!alive.current) return;
       setRun(next);
       setRunState("idle");
-      loadWaiting(); // 실행 직후 서버가 제안을 만들었을 수 있다 (D51)
+      loadWaiting(); // 실행 직후 서버가 제안을 만들고 자동 적용했을 수 있다 (D51·D57)
     } catch (e) {
       if (alive.current) setRunState(e instanceof PricesUnavailableError ? "pricesFailed" : "serverFailed");
     } finally {
@@ -132,6 +135,12 @@ export default function SimulationPage() {
     focusKey = run ? "result" : runState;
 
     if (run) {
+      // 기다리는 제안, 또는 이 실행으로 규칙이 자동으로 바뀐 때 (D56·D64)
+      const proposalLink = isOpen(latestProposal)
+        ? PROPOSAL_TEXT.waitingLink
+        : autoAppliedTo(latestProposal, { runId: run.id })
+          ? PROPOSAL_TEXT.autoAppliedLink
+          : null;
       body = (
         <>
           <p className="result-time">
@@ -146,7 +155,7 @@ export default function SimulationPage() {
             key={run.id}
             run={run}
             initiallyOpen={agent.profile.experience === "expert"}
-            waiting={waiting}
+            proposalLink={proposalLink}
           />
         </>
       );

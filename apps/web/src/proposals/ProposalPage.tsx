@@ -260,7 +260,8 @@ export default function ProposalPage() {
   } else {
     const evidence = proposal.evidence[0];
     const open = isOpen(proposal);
-    const approved = proposal.status === "approved";
+    // 승인 뒤와 자동 적용 뒤는 열 제목이 바꾸기 전 / 바꾼 뒤
+    const approved = proposal.status === "approved" || proposal.status === "auto_applied";
     const year = Number((evidence?.date ?? "").slice(0, 4));
     let actions = null;
     if (open) {
@@ -289,6 +290,8 @@ export default function ProposalPage() {
         note = <p className="prop-note">{TEXT.conditionsChanged}</p>;
       } else if (!validated && !locked) {
         note = <p className="prop-note">{TEXT.validateNote(year)}</p>;
+      } else if (proposal.status === "held" && !locked) {
+        note = <p className="prop-note">{TEXT.held}</p>;
       }
       actions = (
         <>
@@ -313,14 +316,18 @@ export default function ProposalPage() {
       );
     } else {
       const kv = kvOf(proposal.change.key);
+      const label = kv?.label ?? proposal.change.key;
+      const value = `${proposal.change.to}${kv?.unit ?? ""}`;
       const done =
         proposal.status === "rejected"
           ? TEXT.rejected
-          : approved
-            ? TEXT.approved(kv?.label ?? proposal.change.key, `${proposal.change.to}${kv?.unit ?? ""}`)
-            : proposal.status === "expired"
-              ? TEXT.expired
-              : null; // 자동 적용(S5c)은 그 스텝에서
+          : proposal.status === "approved"
+            ? TEXT.approved(label, value)
+            : proposal.status === "auto_applied"
+              ? TEXT.autoApplied(label, value)
+              : proposal.status === "expired"
+                ? TEXT.expired
+                : null;
       if (done)
         actions = (
           <>

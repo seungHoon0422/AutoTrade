@@ -227,3 +227,58 @@
     width: auto;
   }
 }
+
+/* 자동 적용 스위치 줄 (S5c.design 1·2절): 안내 문장 아래 16, 선 위아래, 안쪽 위아래 16 */
+.auto-row {
+  margin-top: var(--sp-4);
+  padding: var(--sp-4) 0;
+  border-top: var(--border);
+  border-bottom: var(--border);
+}
+
+.auto-row-main {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  column-gap: var(--sp-4);
+}
+
+.auto-row-text {
+  min-width: 0;
+  word-break: keep-all;
+}
+
+.auto-row-label {
+  margin: 0;
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  font-weight: var(--fw-600);
+  color: var(--ink-900);
+}
+
+.auto-confirm {
+  margin-top: var(--sp-3);
+}
+
+.auto-confirm-text {
+  margin: 0;
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  color: var(--ink-900);
+  word-break: keep-all;
+}
+
+.auto-confirm-text:focus {
+  outline: none;
+}
+
+.auto-confirm-buttons {
+  margin-top: var(--sp-3);
+}
+
+.auto-fail {
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--ink-500);
+}

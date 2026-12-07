@@ -1,11 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { getHarness, getLatestProposal, isOpen, type Harness, type KeyValueKey } from "../api";
+import {
+  autoAppliedTo,
+  getHarness,
+  getLatestProposal,
+  isOpen,
+  type Harness,
+  type KeyValueKey,
+  type Proposal,
+} from "../api";
 import ErrorLine from "../components/ErrorLine";
 import Page from "../components/Page";
 import { formatLocal, formatWon } from "../format";
 import { KEY_VALUES } from "../onboarding/onboardingText";
 import { PROPOSALS_PATH, TEXT as PROPOSAL_TEXT } from "../proposals/proposalText";
+import AutoApplyRow from "./AutoApplyRow";
 import MoneyBlock from "./MoneyBlock";
 import RawFiles from "./RawFiles";
 import { TEXT } from "./agentText";
@@ -93,16 +102,19 @@ export default function AgentPage() {
   const [harness, setHarness] = useState<Harness | null>(null);
   /** 화면 안 계산용 기준 금액(만 원). 서버·localStorage·URL 어디에도 남기지 않는다 */
   const [amountMan, setAmountMan] = useState(DEFAULT_AMOUNT_MAN);
-  /** 기다리는 제안 링크. 부가 정보라 실패하면 링크만 숨긴다 (D56) */
-  const [waiting, setWaiting] = useState(false);
+  /** 자동 적용 스위치 (D55). harness와 같은 응답의 형제 키 */
+  const [autoApply, setAutoApply] = useState(false);
+  /** 최근 제안: 링크 판단용. 부가 정보라 실패하면 링크만 숨긴다 (D56·D64) */
+  const [latest, setLatest] = useState<Proposal | null>(null);
   const alive = useRef(true);
 
-  // 요청 하나: GET /api/agent/harness 에 key_values·locked·files가 다 있다 (D19·D21)
+  // 요청 하나: GET /api/agent/harness 에 key_values·locked·files·settings가 다 있다 (D19·D21·D55)
   const load = useCallback(async () => {
     try {
-      const current = await getHarness();
+      const { harness: current, settings } = await getHarness();
       if (!alive.current) return;
       setHarness(current);
+      setAutoApply(settings.auto_apply);
       setPhase(current ? "ready" : "empty");
     } catch {
       if (alive.current) setPhase("error");
@@ -114,8 +126,8 @@ export default function AgentPage() {
     const timer = setTimeout(() => setShowLoading(true), LOADING_DELAY_MS);
     void load();
     getLatestProposal()
-      .then((p) => alive.current && setWaiting(isOpen(p)))
-      .catch(() => alive.current && setWaiting(false));
+      .then((p) => alive.current && setLatest(p))
+      .catch(() => alive.current && setLatest(null));
     return () => {
       alive.current = false;
       clearTimeout(timer);
@@ -153,16 +165,22 @@ export default function AgentPage() {
     );
   } else {
     const money = computeMoney(amountMan * WON_PER_MAN, harness.key_values);
+    // 기다리는 제안, 또는 지금 버전을 자동 적용이 만든 때 (D56·D64)
+    const link = isOpen(latest)
+      ? PROPOSAL_TEXT.waitingLink
+      : autoAppliedTo(latest, { version: harness.version })
+        ? PROPOSAL_TEXT.autoAppliedLink
+        : null;
     body = (
       <>
         <p className="result-time">
           <time dateTime={harness.created_at}>{formatLocal(harness.created_at)}</time>
           {TEXT.createdSuffix}
         </p>
-        {waiting && (
+        {link && (
           <p className="prop-waiting-row">
             <Link to={PROPOSALS_PATH} className="prop-waiting">
-              {PROPOSAL_TEXT.waitingLink}
+              {link}
             </Link>
           </p>
         )}
@@ -176,7 +194,8 @@ export default function AgentPage() {
           <h2 id="agent-editable" className="agent-h2">
             {TEXT.editableHeading}
           </h2>
-          <p className="agent-note">{TEXT.editableNote}</p>
+          <p className="agent-note">{autoApply ? TEXT.editableNoteAuto : TEXT.editableNote}</p>
+          <AutoApplyRow enabled={autoApply} onChange={setAutoApply} />
           <EditableTable harness={harness} money={money} />
         </section>
         <section className="agent-section" aria-labelledby="agent-locked">

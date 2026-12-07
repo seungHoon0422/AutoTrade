@@ -1,21 +1,25 @@
 """제안 조립·저장·상태 전이 한 곳 (D49~D52·D56). docs/steps/S5a.arch.md 3·4절.
 
-S5a: 생성(after_run) → 거절. S5b: 검증(validate) → 승인(approve). S5c 자동 적용은 그 스텝에서 더한다.
-proposal_events INSERT는 이 파일과 versions.py(만료)에만 (테스트로 강제).
+S5a: 생성(after_run) → 거절. S5b: 검증(validate) → 승인(approve).
+S5c: 자동 적용(auto_apply) = 검증과 승인을 같은 함수(validate, _commit)로 탄다 (D57). 문턱은 guardrails/changes.py.
+proposal_events INSERT는 이 파일과 versions.py(만료)에만 (테스트로 강제). 스위치는 읽기만 (D55).
 """
 from __future__ import annotations
 
 import difflib
 import json
+import logging
 import re
 import sqlite3
-from typing import Any
+from typing import Any, Literal
 
-from . import backtest, proposer, runs, versions
+from . import backtest, proposer, runs, user_settings, versions
 from .db import utc_now
 from .guardrails import changes
 from .prices import PriceError, PriceSource
 from .runs import prices_hash
+
+log = logging.getLogger(__name__)
 
 OPEN = ("pending", "held")
 FINAL = ("rejected", "approved", "auto_applied", "expired")
@@ -171,7 +175,12 @@ def after_run(conn: sqlite3.Connection, user_id: int, run_id: int, source: Price
             )
     except sqlite3.IntegrityError:
         return None
-    return cur.lastrowid
+    proposal_id = cur.lastrowid
+
+    # 8. 자동 적용 스위치가 켜져 있으면 검증 → 문턱 → 적용 또는 보류 (S5c, D57). 꺼져 있으면 pending
+    if user_settings.auto_apply_enabled(conn, user_id):
+        auto_apply(conn, user_id, proposal_id, source)
+    return proposal_id
 
 
 def _to_proposal(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
@@ -316,11 +325,20 @@ def validate(conn: sqlite3.Connection, user_id: int, proposal_id: int, source: P
     return _get(conn, "p.id = ?", (proposal_id,))  # type: ignore[return-value]
 
 
-def approve(conn: sqlite3.Connection, user_id: int, proposal_id: int) -> dict[str, Any]:
-    """검증 붙은 열린 제안 → 새 버전(source='proposal', by='user') + approved (D42·D54).
+def _commit(
+    conn: sqlite3.Connection,
+    user_id: int,
+    proposal_id: int,
+    *,
+    by: Literal["user", "auto"],
+    status: Literal["approved", "auto_applied"],
+    detail: dict[str, Any],
+) -> dict[str, Any]:
+    """검증 붙은 열린 제안 → 새 버전(source='proposal', meta.by) + 끝 상태 행. 수동 승인과 자동 적용이 같이 쓴다 (D57).
 
-    한 트랜잭션: versions.append(다른 열린 제안 만료 포함) + approved 행. ProposalNotFound / NotOpen /
-    NotValidated / Stale. 결과가 낮아도 막지 않는다(사용자 판단).
+    열림·검증 있음·기준 버전 = 지금(Stale) 확인 → _applied_files(check_change → apply_change → parse_strategy)
+    → 한 트랜잭션: versions.append(다른 열린 제안 만료 포함) + proposal_events(status, actor=by, detail).
+    ProposalNotFound / NotOpen / NotValidated / Stale / StrategyError.
     """
     row = _row(conn, user_id, proposal_id)
     current = _get(conn, "p.id = ?", (proposal_id,))
@@ -334,17 +352,73 @@ def approve(conn: sqlite3.Connection, user_id: int, proposal_id: int) -> dict[st
         raise Stale()
     files = _applied_files(row)
     base_meta = json.loads(row["meta"])
-    meta = {"profile": base_meta["profile"], "basis": base_meta["basis"], "proposal_id": proposal_id, "by": "user"}
+    meta = {"profile": base_meta["profile"], "basis": base_meta["basis"], "proposal_id": proposal_id, "by": by}
     try:
         with conn:
             new = versions.append(conn, user_id, files, "proposal", meta)
             conn.execute(
                 """
                 INSERT INTO proposal_events (proposal_id, status, actor, applied_version_id, detail, created_at)
-                VALUES (?, 'approved', 'user', ?, '{}', ?)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (proposal_id, new["id"], utc_now()),
+                (proposal_id, status, by, new["id"], _dumps(detail), utc_now()),
             )
     except sqlite3.IntegrityError:  # 동시 요청: 버전 번호 또는 끝 상태 충돌 → 롤백됨
         raise NotOpen() from None
     return _get(conn, "p.id = ?", (proposal_id,))  # type: ignore[return-value]
+
+
+def approve(conn: sqlite3.Connection, user_id: int, proposal_id: int) -> dict[str, Any]:
+    """사용자 승인 (D42·D54). 결과가 낮아도 막지 않는다(사용자 판단). 예외는 _commit과 같다."""
+    return _commit(conn, user_id, proposal_id, by="user", status="approved", detail={})
+
+
+def auto_apply(conn: sqlite3.Connection, user_id: int, proposal_id: int, source: PriceSource) -> None:
+    """after_run 8단계에서만 부른다 (S5c.arch 1절). 예외를 밖으로 내지 않는다.
+
+    a. validate (수동 검증과 같은 함수). 실패하면 이벤트 없이 pending (D58)
+    b. 비교 값은 DB에 저장된 근거·검증 실행 summary에서만 (D57)
+    c. 스위치를 다시 읽는다. 꺼졌으면 검증 붙은 pending (D60)
+    d. changes.auto_apply_allows → 참이면 _commit(by='auto', 'auto_applied'), 거짓이면 held 1행
+    트랜잭션은 검증 run / (append + auto_applied) 또는 held 로 나뉜다 (D59).
+    """
+    try:
+        validate(conn, user_id, proposal_id, source)
+    except (PriceError, runs.ConditionsChanged, backtest.StrategyError, AlreadyValidated, NotOpen,
+            ProposalNotFound) as e:
+        log.warning("auto apply: validation failed (proposal %s): %r", proposal_id, e)
+        return
+    stored = _get(conn, "p.id = ? AND p.user_id = ?", (proposal_id, user_id))
+    if stored is None or stored["validation"] is None:
+        return
+    v = stored["validation"]
+
+    switch = user_settings.auto_apply_switch(conn, user_id)
+    if switch is None or not switch["enabled"]:
+        log.info("auto apply: switched off before commit (proposal %s)", proposal_id)
+        return
+
+    current_final, proposed_final = v["current"]["final_krw"], v["proposed"]["final_krw"]
+    detail = {
+        "rule": changes.AUTO_APPLY_RULE,
+        "current_final_krw": current_final,
+        "proposed_final_krw": proposed_final,
+        "switch_log_id": switch["id"],
+    }
+    if changes.auto_apply_allows(current_final, proposed_final):
+        try:
+            _commit(conn, user_id, proposal_id, by="auto", status="auto_applied", detail=detail)
+        except (NotOpen, NotValidated, Stale, backtest.StrategyError, ProposalNotFound) as e:
+            log.warning("auto apply: commit failed (proposal %s): %r", proposal_id, e)
+        return
+    try:
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO proposal_events (proposal_id, status, actor, applied_version_id, detail, created_at)
+                VALUES (?, 'held', 'auto', NULL, ?, ?)
+                """,
+                (proposal_id, _dumps(detail), utc_now()),
+            )
+    except sqlite3.IntegrityError as e:  # 이미 끝났거나 보류 행이 있음
+        log.warning("auto apply: hold failed (proposal %s): %r", proposal_id, e)

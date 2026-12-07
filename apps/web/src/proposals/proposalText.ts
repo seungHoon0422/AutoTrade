@@ -47,6 +47,10 @@ export const TEXT = {
   /** 설정 이름 셋 모두 받침으로 끝나 "이" */
   approved: (label: string, value: string) => `승인했어요. 이제 ${label}이 ${value}예요.`,
   expired: "규칙이 바뀌어서 더는 승인할 수 없어요.",
+  /** 자동 적용 (S5c.design 5절). 설정 이름 셋 모두 받침으로 끝나 "이" */
+  autoApplied: (label: string, value: string) => `자동으로 바꿨어요. 이제 ${label}이 ${value}예요.`,
+  /** 문턱 미달로 그대로 둔 제안, 버튼 옆 */
+  held: "결과가 낮아서 그대로 뒀어요.",
 
   rowResult: "결과",
   colCurrentRule: "지금 규칙이면",
@@ -55,6 +59,7 @@ export const TEXT = {
 
   /** 내 에이전트, 모의매매 화면의 링크 */
   waitingLink: "기다리는 제안이 있어요",
+  autoAppliedLink: "규칙을 자동으로 바꿨어요",
 } as const;
 
 export const PROPOSALS_PATH = "/agent/proposals";

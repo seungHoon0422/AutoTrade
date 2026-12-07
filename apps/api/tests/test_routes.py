@@ -54,7 +54,7 @@ def test_onboarding_bad_enum_422(client):
 def test_harness_null_before_onboarding(client):
     res = client.get("/api/agent/harness")
     assert res.status_code == 200
-    assert res.json() == {"harness": None}
+    assert res.json() == {"harness": None, "settings": {"auto_apply": False}}  # S5c 형제 키 (D55)
 
 
 def test_harness_after_onboarding(client):

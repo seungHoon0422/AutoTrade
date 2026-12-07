@@ -3,19 +3,20 @@ import { Link } from "react-router-dom";
 import type { Run } from "../api";
 import Button from "../components/Button";
 import { formatDate } from "../format";
-import { PROPOSALS_PATH, TEXT as PROPOSAL_TEXT } from "../proposals/proposalText";
+import { PROPOSALS_PATH } from "../proposals/proposalText";
 import { TEXT } from "./simText";
 
-/** 종목과 규칙 펼치기 + 판단 기록 링크(S4) + 기다리는 제안 링크(S5a, 있을 때만).
+/** 종목과 규칙 펼치기 + 판단 기록 링크(S4) + 제안 링크(S5a 기다림, S5c 자동으로 바뀜. 있을 때만).
  * 숙련은 펼친 채, 입문·중급은 접힌 채 시작. 상태 저장 없음 (S3a.design 2-3) */
 export default function SimDetails({
   run,
   initiallyOpen,
-  waiting = false,
+  proposalLink = null,
 }: {
   run: Run;
   initiallyOpen: boolean;
-  waiting?: boolean;
+  /** 제안 화면 링크 글자. 없으면 null */
+  proposalLink?: string | null;
 }) {
   const [open, setOpen] = useState(initiallyOpen);
   const panelId = useId();
@@ -32,9 +33,9 @@ export default function SimDetails({
         <Link to={`/decisions?run=${run.id}`} className="btn btn--text btn--blue">
           {TEXT.decisionsLink}
         </Link>
-        {waiting && (
+        {proposalLink && (
           <Link to={PROPOSALS_PATH} className="btn btn--text btn--blue">
-            {PROPOSAL_TEXT.waitingLink}
+            {proposalLink}
           </Link>
         )}
       </div>

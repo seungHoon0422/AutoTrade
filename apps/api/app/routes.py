@@ -1,6 +1,6 @@
 """API: POST /api/onboarding, GET /api/agent, GET /api/agent/harness, POST /api/runs, GET /api/runs/latest,
-GET /api/runs/{id}, GET /api/proposals/latest, POST /api/proposals/{id}/reject·/validate·/approve
-(D11·D12·D13·D16~D19·D21·D32·D39·D42·D51·D53·D54·D56)."""
+GET /api/runs/{id}, GET /api/proposals/latest, POST /api/proposals/{id}/reject·/validate·/approve,
+PUT /api/settings/auto-apply (D11·D12·D13·D16~D19·D21·D32·D39·D42·D51·D53·D54·D55·D56·D62·D63)."""
 from __future__ import annotations
 
 import json
@@ -9,9 +9,9 @@ import sqlite3
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, StrictBool
 
-from . import backtest, guardrails, harness_builder, prices, proposals, runs
+from . import backtest, guardrails, harness_builder, prices, proposals, runs, user_settings
 from .db import LOCAL_USER_ID, connect, utc_now
 
 router = APIRouter(prefix="/api")
@@ -82,15 +82,39 @@ def get_agent(user_id: int = Depends(current_user_id)) -> dict[str, Any]:
 
 @router.get("/agent/harness")
 def get_harness(user_id: int = Depends(current_user_id)) -> dict[str, Any]:
-    """현재 버전 + 파일 원문 + 잠긴 설정. 미진단이면 null (D11·D19·D21)."""
+    """현재 버전 + 파일 원문 + 잠긴 설정, 형제 키로 사용자 설정. 미진단이면 harness null (D11·D19·D21·D55)."""
     conn = connect()
     try:
         harness = _current_agent(conn, user_id, with_files=True)
+        auto_apply = user_settings.auto_apply_enabled(conn, user_id)
     finally:
         conn.close()
     if harness is not None:
         harness["locked"] = guardrails.locked()  # guardrails/defaults.yaml 읽기 전용
-    return {"harness": harness}
+    return {"harness": harness, "settings": {"auto_apply": auto_apply}}
+
+
+class AutoApplyIn(BaseModel):
+    """승인 장치를 끄는 입력이라 뜻이 하나여야 한다: "true"·1·키 누락·다른 키 → 422 (D63)."""
+    model_config = ConfigDict(extra="forbid")
+    enabled: StrictBool
+
+
+@router.put("/settings/auto-apply")
+def put_auto_apply(body: AutoApplyIn, user_id: int = Depends(current_user_id)) -> dict[str, Any]:
+    """자동 적용 스위치. 스위치를 바꾸는 유일한 길 (D24·D55·D66). 같은 값이면 기록 없이 200.
+    409 no_agent (D62)."""
+    conn = connect()
+    try:
+        exists = conn.execute(
+            "SELECT 1 FROM harness_versions WHERE user_id = ? LIMIT 1", (user_id,)
+        ).fetchone()
+        if not exists:
+            raise HTTPException(status_code=409, detail="no_agent")
+        enabled = user_settings.set_auto_apply(conn, user_id, body.enabled)
+        return {"settings": {"auto_apply": enabled}}
+    finally:
+        conn.close()
 
 
 @router.post("/onboarding", status_code=201)

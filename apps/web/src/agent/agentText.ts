@@ -28,6 +28,8 @@ export const TEXT = {
   // 고칠 수 있는 것
   editableHeading: "에이전트가 고칠 수 있는 것",
   editableNote: "에이전트가 바꾸자고 해도, 승인하기 전엔 바뀌지 않아요.",
+  /** 자동 적용이 켜져 있을 때 (S5c.design 5절) */
+  editableNoteAuto: "검증 결과가 지금보다 낮지 않은 제안은 승인 없이 바로 적용돼요.",
   colSetting: "설정",
   colAmount: (won: string) => `${won}이면`,
   rowSub: {
@@ -37,6 +39,14 @@ export const TEXT = {
   },
   countUnit: "개",
   pctUnit: "%",
+
+  // 자동 적용 스위치 (S5c.design 5절)
+  autoApplyLabel: "자동 적용",
+  autoApplySub: "에이전트는 바꿀 수 없어요.",
+  autoApplyConfirm: "켤까요? 검증 결과가 지금보다 낮지 않으면 승인 없이 바로 적용돼요.",
+  autoApplyOn: "켜기",
+  autoApplyCancel: "취소",
+  autoApplyFailed: "바꾸지 못했어요.",
 
   // 고칠 수 없는 것
   lockedHeading: "에이전트가 고칠 수 없는 것",

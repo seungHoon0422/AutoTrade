@@ -1,0 +1,50 @@
+/* 스위치: 트랙 44×24, 손잡이 20, 터치 영역 44×44. 그림자·글자·아이콘 없음 (S5c.design 1절) */
+.switch {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--touch-min);
+  height: var(--touch-min);
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.switch:disabled {
+  cursor: default;
+}
+
+.switch-track {
+  position: relative;
+  display: block;
+  width: var(--switch-w);
+  height: var(--switch-h);
+  background: var(--line);
+  border-radius: calc(var(--switch-h) / 2);
+  transition: background-color var(--dur-fast);
+}
+
+.switch-knob {
+  position: absolute;
+  top: calc((var(--switch-h) - var(--switch-knob)) / 2);
+  left: calc((var(--switch-h) - var(--switch-knob)) / 2);
+  box-sizing: border-box;
+  width: var(--switch-knob);
+  height: var(--switch-knob);
+  background: var(--bg);
+  border: var(--border);
+  border-radius: 50%;
+  transition: transform var(--dur-fast);
+}
+
+.switch[aria-checked="true"] .switch-track {
+  background: var(--blue-600);
+}
+
+.switch[aria-checked="true"] .switch-knob {
+  border-color: var(--blue-600);
+  transform: translateX(calc(var(--switch-w) - var(--switch-h)));
+}

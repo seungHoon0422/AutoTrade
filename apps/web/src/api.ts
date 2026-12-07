@@ -124,12 +124,27 @@ export async function getAgent(): Promise<Agent | null> {
   return data.agent;
 }
 
-/** 현재 버전 + 파일 원문. 미진단이면 null. 오류 규칙은 getAgent와 같다. */
-export async function getHarness(): Promise<Harness | null> {
+/** 사용자 설정 (D55). 하네스 files 밖, 사용자만 바꾼다 */
+export interface Settings {
+  auto_apply: boolean;
+}
+
+/** 현재 버전 + 파일 원문(미진단이면 harness null) + 사용자 설정. 오류 규칙은 getAgent와 같다. */
+export async function getHarness(): Promise<{ harness: Harness | null; settings: Settings }> {
   const res = await request("/api/agent/harness");
   if (!res.ok) throw new Error(`GET /api/agent/harness ${res.status}`);
-  const data = (await res.json()) as { harness: Harness | null };
-  return data.harness;
+  return (await res.json()) as { harness: Harness | null; settings: Settings };
+}
+
+/** 자동 적용 스위치 (D55·D63). 200 → 바뀐 뒤 설정. 그 밖(409·422·5xx·timeout)은 throw. */
+export async function putAutoApply(enabled: boolean): Promise<Settings> {
+  const res = await request("/api/settings/auto-apply", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  });
+  if (!res.ok) throw new Error(`PUT /api/settings/auto-apply ${res.status}`);
+  return ((await res.json()) as { settings: Settings }).settings;
 }
 
 /** v1 생성. 201 → 응답 agent, 409(이미 있음) → GET으로 현재 agent. 그 밖은 throw. */
@@ -210,6 +225,13 @@ export interface Proposal {
 /** 기다리는(열린) 제안인가: 링크 판단 (D56) */
 export function isOpen(p: Proposal | null): boolean {
   return p !== null && (p.status === "pending" || p.status === "held");
+}
+
+/** 자동으로 바뀐 제안인가 (D64). 내 에이전트는 지금 버전, 모의매매는 보고 있는 실행 id와 맞을 때만 링크 */
+export function autoAppliedTo(p: Proposal | null, target: { version: number } | { runId: number }): boolean {
+  if (p === null || p.status !== "auto_applied") return false;
+  if ("version" in target) return p.decided?.applied_version === target.version;
+  return p.evidence[0]?.run_id === target.runId;
 }
 
 /** 제안 상태가 이미 바뀜 (409 not_open·already_validated·not_validated·stale): 다시 불러와 그 상태를 보인다 */
