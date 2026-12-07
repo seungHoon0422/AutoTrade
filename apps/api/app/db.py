@@ -10,7 +10,7 @@ DEFAULT_DB_PATH = Path(__file__).resolve().parents[1] / "data" / "autotrade.db"
 
 LOCAL_USER_ID = 1  # D12: 로컬 사용자 1명
 
-SCHEMA_VERSION = 2  # D18: 스키마를 바꿀 때마다 +1, SCHEMA 끝의 PRAGMA 값과 같게
+SCHEMA_VERSION = 2  # D18·D33: 기존 테이블의 컬럼·제약이 바뀔 때 +1 (테이블 추가만이면 유지), SCHEMA 끝의 PRAGMA 값과 같게
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -32,6 +32,20 @@ CREATE TABLE IF NOT EXISTS harness_versions (
   created_at  TEXT NOT NULL,
   UNIQUE (user_id, version)
 );
+
+-- 실행 기록 (D28). 추가만 — UPDATE·DELETE 없음. 테이블 추가만이라 SCHEMA_VERSION 유지 (D33)
+CREATE TABLE IF NOT EXISTS runs (
+  id                  INTEGER PRIMARY KEY,
+  user_id             INTEGER NOT NULL REFERENCES users(id),
+  harness_version_id  INTEGER NOT NULL REFERENCES harness_versions(id),
+  kind                TEXT NOT NULL CHECK (kind IN ('backtest')),
+  inputs              TEXT NOT NULL,   -- JSON. 재현에 필요한 입력 전부
+  trades              TEXT NOT NULL,   -- JSON [Trade]. 엔진 출력
+  equity              TEXT NOT NULL,   -- JSON [["YYYY-MM-DD", int], ...]. 엔진 출력
+  summary             TEXT NOT NULL,   -- JSON. 평가기 출력
+  created_at          TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS runs_user ON runs(user_id, id);
 
 PRAGMA user_version = 2;
 """

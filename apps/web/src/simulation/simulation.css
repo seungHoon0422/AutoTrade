@@ -1,0 +1,92 @@
+/* 모의매매 — agent.css 열·글자 스타일을 그대로 쓰고, 이 화면에만 있는 간격·손익 줄만 둔다 */
+
+/* h2 블록: h1(또는 시각 줄) 아래 32 */
+.sim-section {
+  margin-top: var(--sp-8);
+}
+
+/* 상태 자리: 시작 → 받는 중 → 실패가 바뀌어도 아래가 튀지 않게 버튼 높이만큼 */
+.sim-slot {
+  display: flex;
+  align-items: center;
+  min-height: var(--control-h);
+  margin-top: var(--sp-6);
+}
+
+.sim-result .agent-big {
+  margin-top: var(--sp-2);
+}
+
+/* 손익: 상승·하락색은 이 줄에만 */
+.sim-pnl {
+  margin: var(--sp-1) 0 0;
+  font-size: var(--fs-20);
+  line-height: var(--lh-20);
+  font-weight: var(--fw-600);
+  color: var(--ink-900);
+  font-variant-numeric: tabular-nums;
+}
+
+.sim-up {
+  color: var(--up);
+}
+
+.sim-down {
+  color: var(--down);
+}
+
+.sim-nowrap {
+  white-space: nowrap;
+}
+
+.sim-note {
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  font-weight: var(--fw-400);
+  color: var(--ink-500);
+}
+
+/* 펼치기: 손익 블록 아래 40에 선, 그 아래 토글 */
+.sim-details {
+  margin-top: var(--sp-10);
+  border-top: var(--border);
+}
+
+.sim-details-panel > .sim-note:first-child {
+  margin-top: var(--sp-2);
+}
+
+/* 펼치기 안 문장: 375에서 어절 중간에서 끊기지 않게 */
+.sim-details-panel p {
+  word-break: keep-all;
+}
+
+/* 이름이 길면 이름 열 안에서 감기고, 값 열은 한 줄 */
+.sim-details-panel .basis-table tbody th {
+  overflow-wrap: anywhere;
+}
+
+.sim-rule {
+  margin: var(--sp-6) 0 0;
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  font-weight: var(--fw-400);
+  color: var(--ink-900);
+}
+
+.sim-rule--next {
+  margin-top: var(--sp-1);
+}
+
+/* 화면 읽기 프로그램 전용 문장 */
+.sim-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}

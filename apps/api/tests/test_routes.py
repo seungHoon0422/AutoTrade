@@ -125,3 +125,159 @@ def test_init_db_sets_schema_version(tmp_path, monkeypatch):
         assert conn.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
     finally:
         conn.close()
+
+
+# --- S3a: docs/steps/S3a.arch.md 10절 케이스 11~18 ---
+import ast
+import json
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from app import guardrails, prices
+from app.main import app
+
+APP_DIR = Path(__file__).resolve().parents[1] / "app"
+US_EXPERT = {"experience": "expert", "risk": "aggressive", "market": "us"}  # 3종목·30%·손절 10%
+OLD_STRATEGY = """# S3a 이전 템플릿 (entry·universe.pick 없음)
+profile: {experience: intermediate, risk: balanced, market: us}
+universe: {market: us, currency: USD}
+portfolio:
+  max_positions: 4
+  position_size_pct: 15
+  stop_loss_pct: 7
+"""
+
+
+def _runs_count():
+    conn = db.connect()
+    try:
+        return conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
+    finally:
+        conn.close()
+
+
+def test_run_spec_numbers_and_repeat(client):
+    client.post("/api/onboarding", json=US_EXPERT)
+    res = client.post("/api/runs")
+    assert res.status_code == 201
+    run = res.json()["run"]
+    assert run["summary"] == {"final_krw": 10_030_000, "pnl_krw": 30_000, "pnl_pct": 0.3}
+    assert run["symbols"] == [
+        {"code": "AAPL", "name": "Apple", "stopped_on": None},
+        {"code": "NVDA", "name": "NVIDIA", "stopped_on": "2025-01-06"},
+        {"code": "MSFT", "name": "Microsoft", "stopped_on": None},
+    ]
+    assert run["strategy"] == {"max_positions": 3, "position_size_pct": 30, "stop_loss_pct": 10,
+                               "entry": "first_day_equal", "pick": "market_cap_top"}
+    assert run["harness_version"] == 1 and run["market"] == "us" and run["price_source"] == "fake"
+    assert run["period"] == {"start": "2025-01-02", "end": "2025-12-31"} and run["capital_krw"] == 10_000_000
+    assert run["evaluated_on"] == "2025-01-08"  # 픽스처 마지막 거래일. period.end가 아니다
+
+    again = client.post("/api/runs")
+    assert again.status_code == 201
+    assert again.json()["run"]["summary"] == run["summary"]
+    assert again.json()["run"]["id"] > run["id"]  # 매번 새 행
+    assert _runs_count() == 2
+
+
+def _imports(path):
+    names = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            names.update(a.name for a in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            mod = node.module or ""
+            names.add(mod)
+            names.update(f"{mod}.{a.name}" if mod else a.name for a in node.names)
+    return names
+
+
+def test_import_boundaries():
+    for name in ("backtest.py", "harness_builder.py"):
+        assert not [n for n in _imports(APP_DIR / name) if "guardrails" in n], name
+    assert not [n for n in _imports(APP_DIR / "backtest.py") if any(x in n for x in ("prices", "db", "runs"))]
+    for path in (APP_DIR / "guardrails").glob("*.py"):
+        assert not [n for n in _imports(path) if "backtest" in n or "harness_builder" in n], path.name
+
+
+def test_latest_run_before_and_after(client):
+    client.post("/api/onboarding", json=US_EXPERT)
+    res = client.get("/api/runs/latest")
+    assert res.status_code == 200
+    assert res.json() == {"run": None, "conditions": guardrails.backtest()}
+    assert res.json()["conditions"] == {"period": {"start": "2025-01-02", "end": "2025-12-31"},
+                                        "capital_krw": 10_000_000}
+    client.post("/api/runs")
+    last = client.post("/api/runs").json()["run"]
+    assert client.get("/api/runs/latest").json()["run"] == last
+
+
+def test_run_without_agent_409(client):
+    res = client.post("/api/runs")
+    assert res.status_code == 409
+    assert res.json() == {"detail": "no_agent"}
+
+
+def test_run_old_strategy_409(client):
+    files = {**harness_builder.build_files(US_EXPERT), "strategy.yaml": OLD_STRATEGY}
+    conn = db.connect()
+    with conn:
+        conn.execute(
+            "INSERT INTO harness_versions (user_id, version, parent_id, source, files, meta, created_at)"
+            " VALUES (1, 1, NULL, 'onboarding', ?, ?, ?)",
+            (json.dumps(files), json.dumps({"profile": US_EXPERT, "basis": {}}), db.utc_now()),
+        )
+    conn.close()
+    res = client.post("/api/runs")
+    assert res.status_code == 409
+    assert res.json() == {"detail": "strategy_invalid"}
+    assert _runs_count() == 0
+
+
+def test_run_prices_unavailable_503(client, tmp_path):
+    def offline(code, start, end):
+        raise ConnectionError("offline")
+
+    cache = tmp_path / "prices"
+    app.dependency_overrides[prices.price_source] = lambda: prices.FdrPrices(cache, fetch=offline)
+    try:
+        client.post("/api/onboarding", json=US_EXPERT)
+        res = client.post("/api/runs")
+    finally:
+        app.dependency_overrides.clear()
+    assert res.status_code == 503
+    assert res.json() == {"detail": "prices_unavailable"}
+    assert _runs_count() == 0
+    assert not cache.exists() or not any(p.is_file() for p in cache.rglob("*"))
+
+
+def test_fake_mode_requires_separate_db(monkeypatch):
+    monkeypatch.delenv("AUTOTRADE_DB", raising=False)
+    monkeypatch.setenv("AUTOTRADE_PRICES", "fake")
+    with pytest.raises(RuntimeError, match="AUTOTRADE_DB"):
+        with TestClient(app):
+            pass
+
+
+def test_universe_snapshot_and_fixture():
+    cond = guardrails.backtest()
+    fixture = json.loads(prices.FIXTURE_PATH.read_text(encoding="utf-8"))
+    for market in ("kr", "us"):
+        uni = guardrails.universe(market)
+        assert uni["as_of"] == cond["period"]["start"]
+        assert len(uni["symbols"]) == 10
+        assert all(isinstance(s["code"], str) for s in uni["symbols"])
+        top5 = [s["code"] for s in uni["symbols"][:5]]
+        assert set(top5) <= set(fixture["closes"][market])
+
+
+def test_run_evaluated_on_is_last_trading_day(client):
+    """끝까지 들고 있던 종목의 날짜는 period.end가 아니라 실제 마지막 거래일 (QA 반려 S3a-1)."""
+    client.post("/api/onboarding", json={"experience": "beginner", "risk": "conservative", "market": "kr"})
+    run = client.post("/api/runs").json()["run"]
+    assert run["period"]["end"] == "2025-12-31"
+    assert run["evaluated_on"] == "2025-01-08"  # 가짜 픽스처 끝. 국내 실제 시세면 12-30
+    assert client.get("/api/runs/latest").json()["run"]["evaluated_on"] == "2025-01-08"
+    held = [s for s in run["symbols"] if s["stopped_on"] is None]
+    assert [s["code"] for s in held] == ["207940", "005380"]  # 4·5위 평평 → 끝까지 보유

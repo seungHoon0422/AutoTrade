@@ -1,6 +1,7 @@
-# 전략 파라미터 — AI 수정 가능. 리스크 한도는 guardrails/
+# 전략 파라미터 — AI 수정 가능. 리스크 한도·평가 기간은 guardrails/
 profile: {experience: ${experience}, risk: ${risk}, market: ${market}}
-universe: {market: ${market}, currency: ${currency}}
+universe: {market: ${market}, currency: ${currency}, pick: market_cap_top}  # 후보 목록에서 시가총액 큰 순서로 max_positions개
+entry: first_day_equal  # 기간 첫 거래일 종가에 종목마다 position_size_pct씩 사고, 이후 손절만
 portfolio:
   max_positions: ${max_positions}
   position_size_pct: ${position_size_pct}

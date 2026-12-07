@@ -39,11 +39,44 @@ export interface Harness extends Agent {
   locked: Locked;
 }
 
-const TIMEOUT_MS = 8000;
+/** 모의매매 한 번 돌린 결과 (D28·D32). 그 실행이 쓴 값이라 지금 에이전트 값과 다를 수 있다 */
+export interface Run {
+  id: number;
+  created_at: string; // ISO8601 UTC
+  harness_version: number;
+  market: Market;
+  period: { start: string; end: string }; // "YYYY-MM-DD"
+  /** 실제 마지막 거래일 = 기간 끝 평가일. 휴장 때문에 period.end보다 이를 수 있다 */
+  evaluated_on: string;
+  capital_krw: number;
+  strategy: {
+    max_positions: number;
+    position_size_pct: number;
+    stop_loss_pct: number;
+    entry: string;
+    pick: string;
+  };
+  /** 시가총액 순 */
+  symbols: { code: string; name: string; stopped_on: string | null }[];
+  summary: { final_krw: number; pnl_krw: number; pnl_pct: number };
+  price_source: "fdr" | "fake";
+}
 
-async function request(path: string, init: RequestInit = {}): Promise<Response> {
+/** 지금 평가 조건 (guardrails/backtest.yaml). 결과가 없을 때도 h2에 쓴다 */
+export interface Conditions {
+  period: { start: string; end: string };
+  capital_krw: number;
+}
+
+/** 시세를 받지 못함: 503 prices_unavailable 또는 실행 요청 timeout */
+export class PricesUnavailableError extends Error {}
+
+const TIMEOUT_MS = 8000;
+const RUN_TIMEOUT_MS = 60_000; // 첫 실행은 시세를 받느라 수 초 (D32)
+
+async function request(path: string, init: RequestInit = {}, timeoutMs = TIMEOUT_MS): Promise<Response> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(path, { ...init, signal: controller.signal });
   } finally {
@@ -80,4 +113,32 @@ export async function postOnboarding(profile: Profile): Promise<Agent> {
     if (agent) return agent;
   }
   throw new Error(`POST /api/onboarding ${res.status}`);
+}
+
+/** 최근 실행 + 지금 평가 조건. 실행이 없으면 run null. 오류 규칙은 getAgent와 같다. */
+export async function getLatestRun(): Promise<{ run: Run | null; conditions: Conditions }> {
+  const res = await request("/api/runs/latest");
+  if (!res.ok) throw new Error(`GET /api/runs/latest ${res.status}`);
+  return (await res.json()) as { run: Run | null; conditions: Conditions };
+}
+
+/** 한 번 돌리기 (동기). 201 → run. 503 prices_unavailable·timeout → PricesUnavailableError. 그 밖은 throw. */
+export async function postRun(): Promise<Run> {
+  let res: Response;
+  try {
+    res = await request("/api/runs", { method: "POST" }, RUN_TIMEOUT_MS);
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") throw new PricesUnavailableError("timeout");
+    throw e;
+  }
+  if (res.status === 201) return ((await res.json()) as { run: Run }).run;
+  if (res.status === 503) {
+    // 프록시가 백엔드 꺼짐을 5xx로 돌려줄 수 있어 detail로 구분한다
+    const detail = await res
+      .json()
+      .then((d: { detail?: unknown }) => d.detail)
+      .catch(() => undefined);
+    if (detail === "prices_unavailable") throw new PricesUnavailableError(detail);
+  }
+  throw new Error(`POST /api/runs ${res.status}`);
 }

@@ -1,0 +1,31 @@
+# AI·하네스 생성기 수정 금지. 사람 커밋만.
+# 시장별 시가총액 상위 10 스냅샷. 기준: as_of 종가 시가총액, 큰 순서.
+# 미래 정보를 쓰지 않도록 as_of는 backtest.yaml period.start와 같아야 한다 (로더가 검사).
+# 출처: KRX 정보데이터시스템(국내), 공개 시가총액 순위(미국). 사람이 확인 후 커밋.
+as_of: "2025-01-02"
+kr:
+  rule: KOSPI 보통주 (우선주·ETF·리츠 제외)
+  symbols:
+    - {code: "005930", name: 삼성전자}
+    - {code: "000660", name: SK하이닉스}
+    - {code: "373220", name: LG에너지솔루션}
+    - {code: "207940", name: 삼성바이오로직스}
+    - {code: "005380", name: 현대차}
+    - {code: "068270", name: 셀트리온}
+    - {code: "000270", name: 기아}
+    - {code: "105560", name: KB금융}
+    - {code: "035420", name: NAVER}
+    - {code: "329180", name: HD현대중공업}
+us:
+  rule: S&P 500 구성 종목, 회사 단위 (주식 종류가 여럿이면 대표 1개)
+  symbols:
+    - {code: "AAPL", name: Apple}
+    - {code: "NVDA", name: NVIDIA}
+    - {code: "MSFT", name: Microsoft}
+    - {code: "GOOGL", name: Alphabet}
+    - {code: "AMZN", name: Amazon}
+    - {code: "META", name: Meta Platforms}
+    - {code: "TSLA", name: Tesla}
+    - {code: "AVGO", name: Broadcom}
+    - {code: "BRK-B", name: Berkshire Hathaway}
+    - {code: "LLY", name: Eli Lilly}

@@ -1,4 +1,5 @@
-"""API: POST /api/onboarding, GET /api/agent, GET /api/agent/harness (D11·D12·D13·D16~D19·D21)."""
+"""API: POST /api/onboarding, GET /api/agent, GET /api/agent/harness, POST /api/runs, GET /api/runs/latest
+(D11·D12·D13·D16~D19·D21·D32)."""
 from __future__ import annotations
 
 import json
@@ -8,7 +9,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from . import guardrails, harness_builder
+from . import backtest, guardrails, harness_builder, prices, runs
 from .db import LOCAL_USER_ID, connect, utc_now
 
 router = APIRouter(prefix="/api")
@@ -111,3 +112,34 @@ def post_onboarding(body: OnboardingIn, user_id: int = Depends(current_user_id))
         return {"agent": _current_agent(conn, user_id)}
     finally:
         conn.close()
+
+
+@router.post("/runs", status_code=201)
+def post_run(
+    user_id: int = Depends(current_user_id),
+    source: prices.PriceSource = Depends(prices.price_source),
+) -> dict[str, Any]:
+    """동기 실행. 매번 새로 계산해 새 행 (D32). 실패하면 runs·캐시 저장 0."""
+    conn = connect()
+    try:
+        try:
+            return {"run": runs.execute(conn, user_id, source)}
+        except runs.NoAgent:
+            raise HTTPException(status_code=409, detail="no_agent") from None
+        except backtest.StrategyError:
+            raise HTTPException(status_code=409, detail="strategy_invalid") from None
+        except prices.PriceError:
+            raise HTTPException(status_code=503, detail="prices_unavailable") from None
+    finally:
+        conn.close()
+
+
+@router.get("/runs/latest")
+def get_latest_run(user_id: int = Depends(current_user_id)) -> dict[str, Any]:
+    """최근 실행 + 지금 평가 조건(결과 없을 때 h2용). 실행이 없으면 run null (D11·D32)."""
+    conn = connect()
+    try:
+        run = runs.latest(conn, user_id)
+    finally:
+        conn.close()
+    return {"run": run, "conditions": guardrails.backtest()}

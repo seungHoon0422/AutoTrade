@@ -5,11 +5,13 @@ import Page from "./components/Page";
 import AgentPage from "./agent/AgentPage";
 import { DEFAULT_PATH, MENU } from "./menu";
 import OnboardingPage from "./onboarding/OnboardingPage";
+import SimulationPage from "./simulation/SimulationPage";
 
 /** 내용이 생긴 메뉴. 나머지는 제목만 있는 빈 페이지. */
 const PAGES: Record<string, ReactNode> = {
   "/onboarding": <OnboardingPage />,
   "/agent": <AgentPage />,
+  "/simulation": <SimulationPage />,
 };
 
 export default function App() {

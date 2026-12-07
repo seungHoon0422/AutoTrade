@@ -30,3 +30,27 @@ export function formatWon(value: number): string {
 export function formatPct(value: number): string {
   return `${Math.round(value * 100) / 100}%`;
 }
+
+/** 손익 원: 0 → "0 원", 양수 → "+3만 원", 음수 → "−3만 원"(U+2212) */
+export function formatSignedWon(value: number): string {
+  const n = Math.round(value);
+  if (n === 0) return formatWon(0);
+  return `${n > 0 ? "+" : "\u2212"}${formatWon(Math.abs(n))}`;
+}
+
+/** 손익 %: 0 → "0%", 그 밖은 소수 둘째 자리 고정 "+0.30%" / "−6.76%" */
+export function formatSignedPct(value: number): string {
+  if (value === 0) return "0%";
+  return `${value > 0 ? "+" : "\u2212"}${formatAbsPct(value)}`;
+}
+
+/** 부호 없는 소수 둘째 자리 고정 "0.30%" (화면 읽기 문장용) */
+export function formatAbsPct(value: number): string {
+  return `${Math.abs(value).toFixed(2)}%`;
+}
+
+/** "2025-01-02" → "2025년 1월 2일" / 연도 없이 "1월 2일". 시간대 변환 없이 글자 그대로 읽는다 */
+export function formatDate(iso: string, withYear = false): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  return withYear ? `${y}년 ${m}월 ${d}일` : `${m}월 ${d}일`;
+}
