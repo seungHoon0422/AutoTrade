@@ -412,3 +412,16 @@ params: sectorId*, marketCountry*
 | 시장 지표 `timestamp` | `null` (KOSPI, KOSDAQ, 국채) |
 | 순위 US | 동작. `tradingAmount`는 이름과 달리 원화 환산으로 보임(NVDA 2조) → 통화 확인 필요 |
 | `/stocks` | 한글 이름(애플), 발행주식수, 시장, 상장일 정상 |
+
+## S11 구현 중 확인한 것 (2026-12-08, 개발)
+
+| 확인 항목 | 결과 → 처리 |
+|---|---|
+| 순위 US `tradingAmount` | `currency`가 USD여도 값은 **원화 환산**(거래대금 ÷ (현재가 × 거래량) ≈ 1300). → 응답 중앙값 비율 > 100이면 KRW로 판정(`amount_currency`), 표 열 머리는 `거래대금`(달러 표시 안 함) |
+| 미국 장 운영(KST) | 데이마켓 10:00~18:00, 프리 18:00~23:30, 정규 23:30~06:00, 애프터 06:00~09:50 |
+| 국내 장 운영(통합) | 08:00~20:00. 그 전은 "장 전"(`before`), 그 뒤 "장 마감" |
+| 미국 분봉 거래일 | 데이마켓(전날 20:00 ET)부터 애프터(20:00 ET)까지 = (봉 끝 − 1분 + 4시간)의 ET 날짜 |
+| 목록 수 | KOSPI 2,491(ETF 1,197), KOSDAQ 1,835, NYSE 2,286, NASDAQ 4,481, AMEX 4,067 |
+| `/stocks` | `name` 한글, `englishName`, `leverageFactor` "2", `koreanMarketDetail.krxTradingSuspended` |
+| 투자자별 매매 | `foreignerHolding.holdingRate`는 비율(0.4599) → ×100 소수 2자리 |
+| 시장 지표 캔들 | 첫 화면에서 6칸 + 지금 값을 같이 부르면 `MARKET_INDICATOR_CHART` 429가 한 번 났음(캐시가 빈 첫 호출). 다음 호출부터 파일 캐시라 재현 안 됨 |

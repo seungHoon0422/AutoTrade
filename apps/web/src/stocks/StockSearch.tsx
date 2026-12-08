@@ -204,6 +204,7 @@ export default function StockSearch({ autoFocus = false }: StockSearchProps) {
               <span className="stock-search-meta">
                 <span>{s.code}</span>
                 <span>{EXCHANGE[s.exchange]}</span>
+                {s.name_en && <span className="stock-search-en">{s.name_en}</span>}
               </span>
             </li>
           ))}

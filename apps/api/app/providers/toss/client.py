@@ -60,6 +60,7 @@ RATES = {  # 문서 /s × 0.8
     "STOCK_TRADING_TREND": 8.0, "MARKET_INFO": 2.4, "RANKING": 4.0, "MARKET_INDICATOR": 8.0,
     "MARKET_INDICATOR_CHART": 4.0,
 }
+SERIAL = ("MARKET_DATA_CHART", "MARKET_INDICATOR_CHART")  # 여러 페이지 받는 차트는 한 그룹 안에서 순서대로
 TIMEOUT_S = 8.0
 REFRESH_BEFORE_S = 600  # 만료 10분 전이면 재발급
 TOKEN_ERRORS = ("invalid-token", "expired-token", "token-revoked")
@@ -126,4 +127,5 @@ def make_http(client_id: str, secret: Secret, url: str, data_dir: Path = DATA_DI
     auth = OAuth2ClientCredentials(TOKEN_PATH, client_id, secret, FileTokenStore(data_dir),
                                    refresh_before_s=REFRESH_BEFORE_S, revoked_codes=TOKEN_ERRORS, **kwargs)
     extra: dict[str, Any] = {} if sleep is None else {"sleep": sleep}
-    return ProviderHttp(url, auth, ROUTES, RATES, errors, timeout_s=TIMEOUT_S, transport=transport, **extra)
+    return ProviderHttp(url, auth, ROUTES, RATES, errors, timeout_s=TIMEOUT_S, transport=transport, serial=SERIAL,
+                        **extra)

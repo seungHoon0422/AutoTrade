@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app import listing
+from app import board, listing, stocks
 from app.providers import config, registry
 
 
@@ -15,8 +15,11 @@ def _no_user_env(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "ENV_PATH", tmp_path / "no.env")
     monkeypatch.setattr(listing, "_FILE_LISTINGS", {})
     registry.reset()
+    stocks.clear_cache()
+    board.clear_cache()
     yield
     registry.reset()
+    stocks.clear_cache()
 
 
 @pytest.fixture

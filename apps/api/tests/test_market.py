@@ -43,7 +43,8 @@ def test_market_items_order_values_and_failure(client):
     assert [i["name"] for i in items] == ["코스피", "코스닥", "S&P 500", "나스닥", "다우", "원/달러 환율"]
     by = {i["code"]: i for i in items}
     assert by["DJI"] == {"code": "DJI", "name": "다우", "kind": "index", "unit": "point", "decimals": 2,
-                         "error": "prices_unavailable"}
+                         "error": "prices_unavailable",
+                         "live": {"state": "unsupported", "source": None, "as_of": None, "stale": False, "data": None}}
     assert [i["code"] for i in items if "error" in i] == ["DJI"]
     # 마지막 값·전날 대비·날짜 (국내와 미국 칸 날짜가 다름)
     expect = {

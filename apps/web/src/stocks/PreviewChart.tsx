@@ -3,7 +3,7 @@
  * 입문 = 선, 중급·숙련 = 캔들. 지표·거래량·십자선·상자 없음. 차트 값은 표에 있어 화면 읽기에서 숨김. */
 import { lazy, Suspense, useMemo } from "react";
 import { Link } from "react-router-dom";
-import type { BoardRow, Candle } from "../api";
+import type { BoardRow, Candle, Market } from "../api";
 import { formatNum, formatSignedPct } from "../format";
 import type { ChartLines } from "./CandleChart";
 import { TEXT, type ChartType } from "./stockText";
@@ -16,6 +16,7 @@ const NO_SHOW = { ...defaultToggles("beginner"), volume: false };
 const noop = () => {};
 
 interface PreviewChartProps {
+  market: Market;
   row: BoardRow | null;
   decimals: number;
   type: ChartType;
@@ -23,7 +24,7 @@ interface PreviewChartProps {
   bars: Candle[] | null;
 }
 
-export default function PreviewChart({ row, decimals, type, bars }: PreviewChartProps) {
+export default function PreviewChart({ market, row, decimals, type, bars }: PreviewChartProps) {
   const tone = useMemo(() => {
     if (!bars || bars.length < 2) return "flat" as const;
     const d = bars[bars.length - 1][4] - bars[0][4];
@@ -35,7 +36,7 @@ export default function PreviewChart({ row, decimals, type, bars }: PreviewChart
   return (
     <aside className="preview" aria-label={TEXT.previewLabel}>
       <p className="preview-name">
-        <Link to={`/stocks/kr/${row.code}`} className="preview-link">
+        <Link to={`/stocks/${market}/${encodeURIComponent(row.code)}`} className="preview-link">
           {row.name}
         </Link>
         <span className="preview-code">{row.code}</span>

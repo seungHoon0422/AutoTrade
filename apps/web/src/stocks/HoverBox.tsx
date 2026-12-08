@@ -10,6 +10,7 @@ import type { ChartHover, ChartLayout, ChartLines } from "./CandleChart";
 import { has, Swatch } from "./ChartLegend";
 import { barChange, boxLeft } from "./chartMath";
 import { roundHalfUp } from "./indicators";
+import { minuteLabel } from "./liveMath";
 import { TEXT, type ChartType } from "./stockText";
 import { SWATCH, type Toggles } from "./toggles";
 
@@ -22,12 +23,15 @@ interface HoverBoxProps {
   lines: ChartLines;
   hover: ChartHover;
   layout: ChartLayout;
+  /** 오늘 진행 중인 봉의 날짜: 그 봉이면 첫 줄 끝에 "장 중" */
+  liveDay?: string | null;
 }
 
 const DASH = "–";
 
-/** 봉 날짜: 일봉 "2026년 3월 17일", 주봉 "2026년 3월 16일 주", 월봉 "2026년 3월" */
-function barDate(day: string, interval: ChartInterval): string {
+/** 봉 날짜: 일봉 "2026년 3월 17일", 주봉 "2026년 3월 16일 주", 월봉 "2026년 3월", 분봉 "HH:MM"(직전 거래일이면 "M월 D일 HH:MM") */
+function barDate(day: string, interval: ChartInterval | "min", today: boolean): string {
+  if (interval === "min") return minuteLabel(day, today);
   const [y, m] = day.split("-").map(Number);
   if (interval === "m") return TEXT.month(y, m);
   const full = formatDate(day, true);
@@ -46,7 +50,7 @@ function Row({ label, color, value, muted, tone }: { label: string; color?: stri
   );
 }
 
-export default function HoverBox({ chart, type, decimals, show, hasVolume, lines, hover, layout }: HoverBoxProps) {
+export default function HoverBox({ chart, type, decimals, show, hasVolume, lines, hover, layout, liveDay = null }: HoverBoxProps) {
   const mobile = useMedia(MOBILE);
   const boxW = useMemo(
     () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(mobile ? "--hover-box-w-sm" : "--hover-box-w")),
@@ -91,7 +95,10 @@ export default function HoverBox({ chart, type, decimals, show, hasVolume, lines
 
   return (
     <div className="hover-box" style={{ left }} aria-hidden="true">
-      <p className="hover-date">{barDate(b[0], chart.interval)}</p>
+      <p className="hover-date">
+        {barDate(b[0], chart.interval, chart.today !== false)}
+        {chart.interval === "d" && liveDay === b[0] && <span className="stock-muted"> {TEXT.inProgress}</span>}
+      </p>
       {type === "candle" && (
         <>
           <Row label={TEXT.open} value={n(b[1])} />

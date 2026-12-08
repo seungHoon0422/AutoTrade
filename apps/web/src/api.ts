@@ -335,14 +335,17 @@ export async function postRollback(toVersion: number): Promise<Agent> {
 
 /* ---- 종목 (S7a·S7b, D69·D70) ---- */
 
-export type Exchange = "KOSPI" | "KOSDAQ" | "NASDAQ" | "NYSE";
+export type Exchange = "KOSPI" | "KOSDAQ" | "NASDAQ" | "NYSE" | "AMEX";
 
 /** 목록의 한 종목 (검색 결과 한 줄, 시세 실패 때 머리) */
 export interface StockBasics {
   market: Market;
   exchange: Exchange;
   code: string;
+  /** 한글 이름 (미국도 토스 목록이면 한글) */
   name: string;
+  /** 미국 검색 결과만: 영문 이름 */
+  name_en?: string | null;
 }
 
 /** 날짜("YYYY-MM-DD", 시장 현지)와 그날 종가(시장 통화) */
@@ -351,8 +354,8 @@ export interface ClosePoint {
   close: number;
 }
 
-export type ChartRange = "1m" | "3m" | "6m" | "1y" | "3y" | "5y";
-/** 봉 단위: 일·주·월 */
+export type ChartRange = "1d" | "1m" | "3m" | "6m" | "1y" | "3y" | "5y";
+/** 봉 단위: 일·주·월. 1일(분봉)은 응답 interval이 "min" */
 export type ChartInterval = "d" | "w" | "m";
 
 /** 봉 한 개: 날짜(묶음의 첫 거래일), 시가, 고가, 저가, 종가, 거래량(없으면 null) */
@@ -366,7 +369,14 @@ export interface PricePoint {
 
 export interface StockChart {
   range: ChartRange;
-  interval: ChartInterval;
+  /** "min" = 1일 분봉(S11d): 봉 날짜 자리가 한국 시각 ISO(봉 끝 시각) */
+  interval: ChartInterval | "min";
+  /** 1일만: ok / not_connected / unsupported / unavailable. ok가 아니면 bars [] (D112) */
+  state?: PanelState;
+  /** 1일만: 그 분봉의 거래일, 오늘이면 true, 받기 실패로 직전 값이면 stale */
+  day?: string;
+  today?: boolean;
+  stale?: boolean;
   /** 고른 봉 단위의 캐시 전부, 날짜 오름차순 (D82). 지표 계산용 앞 봉 포함 */
   bars: Candle[];
   /** 기간 첫 봉 순번. 화면엔 bars[from:]만 보인다 */
@@ -519,6 +529,8 @@ export interface MarketItem extends IndexBasics {
   /** 마지막 봉 − 1개월 이상 종가 */
   spark?: [string, number][];
   error?: "prices_unavailable";
+  /** S11e: 지금 값 패널. 미국 지수는 unsupported(지난 종가) */
+  live?: Panel<Live>;
 }
 
 /** 지수 화면: 종목 화면 숫자 부분과 같은 모양(시가총액·관계 없음) */
@@ -570,6 +582,7 @@ export type BoardSort = "amount" | "volume" | "gainers" | "losers" | "cap";
 export interface BoardRow {
   rank: number;
   code: string;
+  /** 한글 이름 */
   name: string;
   exchange: Exchange;
   price: number;
@@ -591,7 +604,11 @@ export interface Board {
   /** 받기 실패로 직전 값을 보여 주는 중 */
   stale: boolean;
   currency: "KRW" | "USD";
+  /** 거래대금·시가총액 통화. 미국도 토스 순위 응답이 원화 환산이면 KRW (S11f) */
+  amount_currency: "KRW" | "USD" | null;
   decimals: number;
+  /** 그 시장 장 상태. 모르면 null */
+  session: Session | null;
   rows: BoardRow[];
   experience: Experience;
 }
@@ -618,4 +635,106 @@ export async function getBoardPreview(market: Market, code: string): Promise<Boa
   const res = await request(`/api/board/preview?market=${market}&code=${encodeURIComponent(code)}`, {}, PREVIEW_TIMEOUT_MS);
   if (res.ok) return ((await res.json()) as { preview: BoardPreview | null }).preview;
   throw new Error(`GET /api/board/preview ${res.status}`);
+}
+
+/* ---- 토스 연결 (S11, D112): 칸마다 패널 ---- */
+
+export type PanelState = "ok" | "not_connected" | "unsupported" | "unavailable";
+
+/** 한 칸의 값과 출처. ok가 아니면 data null(unavailable이어도 직전 값이 있으면 stale + data) */
+export interface Panel<T> {
+  state: PanelState;
+  source: string | null;
+  /** 값의 기준 시각 ISO. 공급자가 안 주면 null */
+  as_of: string | null;
+  stale: boolean;
+  data: T | null;
+}
+
+export type Phase = "before" | "pre" | "regular" | "after" | "day" | "closed" | "holiday";
+
+/** 장 상태: 오늘 거래일, 지금 단계, 다음 단계로 바뀌는 시각(ISO, 없으면 null) */
+export interface Session {
+  market: Market;
+  day: string;
+  phase: Phase;
+  next_change: string | null;
+}
+
+/** 지금 값 (S11a·S11e). bar = 오늘 봉(종가 = 지금 값), 체결 없으면 null */
+export interface Live {
+  price: number;
+  /** 체결·값 시각 ISO. 토스 지수는 null */
+  at: string | null;
+  /** 전 거래일 종가 */
+  prev: ClosePoint | null;
+  change: number | null;
+  change_pct: number | null;
+  bar: DayQuote | null;
+  in_progress: boolean;
+  /** 환율은 null */
+  session: Session | null;
+  decimals: number;
+}
+
+export type StockKind = "stock" | "etf" | "etn" | "reit" | "dr" | "fund" | "other";
+
+/** 거래소 지정 사항: code는 받은 그대로(모르는 코드 허용). 기간 끝이 없으면 null */
+export interface Notice {
+  code: string;
+  start: string | null;
+  end: string | null;
+}
+
+/** 종목 정보 (S11b). 없는 값은 null */
+export interface StockInfo {
+  name_en: string | null;
+  kind: StockKind;
+  leverage: number | null;
+  suspended: boolean | null;
+  listed_on: string | null;
+  shares: number | null;
+  /** 국내만 */
+  limits: { upper: number; lower: number } | null;
+  /** 받지 못했으면 null(칸 없음) */
+  notices: Notice[] | null;
+}
+
+/** 투자자별 매매 한 줄 (S11g). 순매수 주, 잠정 기록의 빈 값은 null */
+export interface InvestorRow {
+  date: string;
+  individual: number | null;
+  foreign: number | null;
+  institution: number | null;
+  provisional: boolean;
+  /** 외국인 보유율 %, 소수 2자리 */
+  foreign_rate: number | null;
+}
+
+const LIVE_TIMEOUT_MS = 10_000;
+
+async function getPanel<T>(path: string, key: string): Promise<Panel<T> | null> {
+  const res = await request(path, {}, LIVE_TIMEOUT_MS);
+  if (res.ok) return ((await res.json()) as Record<string, Panel<T> | null>)[key] ?? null;
+  throw new Error(`GET ${path} ${res.status}`);
+}
+
+/** 종목 지금 값. 목록에 없는 종목 → null. 그 밖(서버 꺼짐·5xx)은 throw */
+export function getStockLive(market: Market, code: string): Promise<Panel<Live> | null> {
+  return getPanel(`/api/stocks/${market}/${encodeURIComponent(code)}/live`, "live");
+}
+
+export function getStockInfo(market: Market, code: string): Promise<Panel<StockInfo> | null> {
+  return getPanel(`/api/stocks/${market}/${encodeURIComponent(code)}/info`, "info");
+}
+
+export function getStockInvestors(market: Market, code: string): Promise<Panel<{ rows: InvestorRow[] }> | null> {
+  return getPanel(`/api/stocks/${market}/${encodeURIComponent(code)}/investors`, "investors");
+}
+
+/** 시장 칸 지금 값 {코드: 패널}. 표에 없는 코드는 빠짐 */
+export async function getMarketLive(codes: string[]): Promise<Record<string, Panel<Live>>> {
+  const res = await request(`/api/market/live?codes=${codes.map(encodeURIComponent).join(",")}`, {}, LIVE_TIMEOUT_MS);
+  if (res.ok) return ((await res.json()) as { items: Record<string, Panel<Live>> }).items;
+  throw new Error(`GET /api/market/live ${res.status}`);
 }

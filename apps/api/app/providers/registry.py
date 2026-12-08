@@ -2,30 +2,33 @@
 
 - AUTOTRADE_PRICES=fake → 전부 가짜(D74). 아니면 MARKET_DATA_PROVIDER(toss|fdr, 모르는 값이면 시작 실패).
 - 경로표에 없는 (기능, 범위)는 (주 공급자,) 하나. 주 공급자가 fdr이면 토스는 아예 안 올린다.
-- 단계적 전환: 화면 출처가 바뀌는 칸(차트 일봉·지수 봉·목록)은 그 화면 스텝에서 토스를 앞에 넣는다(S11.arch 9·10절).
-  지금은 FDR 그대로 → 키가 들어와도 차트·목록 화면은 전과 같다. 표(순위)만 토스(S10b 그대로).
+- S11c·S11e·S11f: 일봉(국내·미국·국내 지수)과 목록은 토스 먼저, 키가 없으면 FDR(D106). 미국 지수·환율 봉은 FDR만.
+- 오늘 봉(진행 중 포함)은 파일에 안 쓰고 메모리 10초(recent_daily, D113). 현재가를 주는 출처일 때만 차트 끝에 붙인다.
 """
 from __future__ import annotations
 
 import threading
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping, TypeVar
 
 from . import config
-from .base import DailyFeed, ListingFeed, NotConnected, Ohlcv, Provider, Ref, Unsupported
-from .cache import DailyFileCache, display_since
+from .base import DailyFeed, ListingFeed, NotConnected, Ohlcv, Provider, ProviderError, QuoteFeed, Ref, Unsupported
+from .cache import DailyFileCache, display_since, local_today
 
 F = TypeVar("F")
 
 ROUTES: dict[tuple[type, str], tuple[str, ...]] = {
-    (DailyFeed, "kr"): ("fdr",),  # S11c → ("toss", "fdr")
-    (DailyFeed, "us"): ("fdr",),  # S11c → ("toss", "fdr")
-    (DailyFeed, "kr_index"): ("fdr",),  # S11e → ("toss", "fdr")
+    (DailyFeed, "kr"): ("toss", "fdr"),  # S11c: 토스 수정주가 일봉, 키 없으면 FDR
+    (DailyFeed, "us"): ("toss", "fdr"),
+    (DailyFeed, "kr_index"): ("toss", "fdr"),  # S11e
     (DailyFeed, "us_index"): ("fdr",),  # 토스에 미국 지수 없음 (D106)
     (DailyFeed, "fx"): ("fdr",),  # 토스에 환율 봉 없음 (D106)
-    (ListingFeed, "kr"): ("fdr",),  # S11f → ("toss", "fdr")
-    (ListingFeed, "us"): ("fdr",),  # S11f → ("toss", "fdr")
+    (ListingFeed, "kr"): ("toss", "fdr"),  # S11f: 토스 목록(한글 이름), 키 없으면 FDR
+    (ListingFeed, "us"): ("toss", "fdr"),
 }
+RECENT_TTL_S = 10.0  # 오늘 봉·최근 봉 메모리 (S11.arch 7절 "장중 10초")
+RECENT_DAYS = 12  # 최근 봉 범위: 전 거래일 종가를 찾을 만큼
 
 
 def _now_utc() -> datetime:
@@ -43,6 +46,7 @@ class Registry:
         self.routes = dict(ROUTES if routes is None else routes)
         self.daily_cache = daily_cache
         self.now = now
+        self._recent: dict[tuple[str, Ref], tuple[float, list[Ohlcv]]] = {}
 
     def _offers(self, name: str, cap: type, scope: str) -> object | None:
         got = self.providers[name].feeds().get(cap)
@@ -78,12 +82,37 @@ class Registry:
     def owner(self, name: str) -> str:
         return self.providers[name].owner
 
-    def display_daily(self, ref: Ref) -> tuple[str, list[Ohlcv]]:
-        """표시용 일봉(완성 봉만, 오름차순). 파일 캐시가 있으면 거친다(가짜 모드는 없음)."""
+    def live(self, name: str, scope: str) -> bool:
+        """이 출처가 이 범위의 현재가를 주는가(= 오늘 진행 중 봉을 붙일 수 있는 출처). FDR = False."""
+        return self._offers(name, QuoteFeed, scope) is not None
+
+    def recent_daily(self, ref: Ref) -> tuple[str, list[Ohlcv]]:
+        """최근 일봉(오늘 진행 중 봉 포함, 오름차순). 메모리 10초, 파일에 안 씀 (D113)."""
         name, feed = self.get(DailyFeed, ref.scope)
-        if self.daily_cache is not None:
-            return name, self.daily_cache.daily(name, feed, ref)
-        return name, feed.daily(ref, display_since(ref.scope, self.now()))
+        key = (name, ref)
+        hit = self._recent.get(key)
+        if hit is not None and time.monotonic() - hit[0] < RECENT_TTL_S:
+            return name, hit[1]
+        since = local_today(ref.scope, self.now()) - timedelta(days=RECENT_DAYS)
+        bars = feed.daily(ref, since)
+        self._recent[key] = (time.monotonic(), bars)
+        return name, bars
+
+    def display_daily(self, ref: Ref, with_today: bool = False) -> tuple[str, list[Ohlcv]]:
+        """표시용 일봉(오름차순). 파일 캐시가 있으면 거친다(완성 봉만, 가짜 모드는 없음).
+        with_today: 현재가를 주는 출처면 캐시 뒤에 오늘 봉(진행 중 포함)을 메모리에서 붙인다(S11c). 실패하면 완성 봉까지만."""
+        name, feed = self.get(DailyFeed, ref.scope)
+        if self.daily_cache is None:
+            return name, feed.daily(ref, display_since(ref.scope, self.now()))
+        bars = self.daily_cache.daily(name, feed, ref)
+        if with_today and self.live(name, ref.scope):
+            try:
+                _, recent = self.recent_daily(ref)
+            except ProviderError:
+                return name, bars
+            last = bars[-1].t if bars else None
+            bars = bars + [b for b in recent if last is None or b.t > last]  # type: ignore[operator]
+        return name, bars
 
 
 # ---- 앱 하나에 하나 (FastAPI 의존성) -------------------------------------------------------

@@ -37,10 +37,21 @@ interface StockChartProps {
   retrying: boolean;
   /** 1280 이상 넓은 배치(S10c): 화면 읽기 문장만 바뀐다 */
   wide?: boolean;
+  /** 오늘 진행 중인 봉의 날짜(상자 첫 줄 "장 중"). 없으면 null */
+  liveDay?: string | null;
 }
+
+/** 1일(분봉)에서 안 그리는 지표: 켜 둔 상태는 그대로, 그리기만 쉼(S11d) */
+export const MINUTE_OFF: (keyof Toggles)[] = ["bb", "rsi", "macd"];
 
 export default function StockChart(p: StockChartProps) {
   const { chart } = p;
+  const minute = p.range === "1d";
+  // 그리는 지표 = 켠 것 − 1일에서 쉬는 것
+  const drawn: Toggles = useMemo(
+    () => (minute ? { ...p.show, ...Object.fromEntries(MINUTE_OFF.map((k) => [k, false])) } : p.show),
+    [minute, p.show],
+  );
   const [hover, setHover] = useState<ChartHover | null>(null);
   const [layout, setLayout] = useState<ChartLayout | null>(null);
   useEffect(() => setHover(null), [chart]);
@@ -63,17 +74,20 @@ export default function StockChart(p: StockChartProps) {
 
   // 기간 최고·최저 (D81, 일봉 기준 날짜) → 그 날짜가 든 봉
   const marks: ChartMarks | null = useMemo(() => {
+    if (!chart.high || !chart.low) return null; // 1일 차트가 비었을 때(안 줘요, 연결 필요)
     const hi = barIndexOf(chart.bars, chart.high.date, chart.from);
     const lo = barIndexOf(chart.bars, chart.low.date, chart.from);
     if (hi === null || lo === null) return null;
     return { highIndex: hi, highPrice: chart.high.price, lowIndex: lo, lowPrice: chart.low.price };
   }, [chart]);
 
-  const tone = chart.change > 0 ? "up" : chart.change < 0 ? "down" : "flat";
-  const label = `${TEXT.chartLabel(rangeLabel(chart.range), p.wide)} ${TEXT.chartExtremes(
-    formatNum(chart.high.price, p.decimals),
-    formatNum(chart.low.price, p.decimals),
-  )}`;
+  const tone = !chart.change ? "flat" : chart.change > 0 ? "up" : chart.change < 0 ? "down" : "flat";
+  const label = chart.high && chart.low
+    ? `${TEXT.chartLabel(rangeLabel(chart.range), p.wide)} ${TEXT.chartExtremes(
+        formatNum(chart.high.price, p.decimals),
+        formatNum(chart.low.price, p.decimals),
+      )}`
+    : "";
   return (
     <section className="stock-chart">
       <ChartToolbar
@@ -81,13 +95,23 @@ export default function StockChart(p: StockChartProps) {
         interval={p.interval}
         type={p.type}
         show={p.show}
+        drawn={drawn}
+        minute={minute}
         hasVolume={hasVolume}
         onRange={p.onRange}
         onInterval={p.onInterval}
         onType={p.onType}
         onToggle={p.onToggle}
       />
-      {p.error ? (
+      {chart.state && chart.state !== "ok" ? (
+        <div className="stock-chart-empty">
+          {chart.state === "unavailable" ? (
+            <ErrorLine message={TEXT.pricesError} retryLabel={TEXT.retry} onRetry={p.onRetry} retrying={p.retrying} />
+          ) : (
+            <p className="stock-muted">{chart.state === "not_connected" ? TEXT.minuteNotConnected : TEXT.unsupported}</p>
+          )}
+        </div>
+      ) : p.error ? (
         <ErrorLine
           className="stock-chart-error"
           message={p.error === "prices" ? TEXT.pricesError : TEXT.serverError}
@@ -97,7 +121,7 @@ export default function StockChart(p: StockChartProps) {
         />
       ) : (
         <>
-          <ChartLegend money={p.money} decimals={p.decimals} chart={chart} show={p.show} lines={lines} />
+          <ChartLegend money={p.money} decimals={p.decimals} chart={chart} show={drawn} lines={lines} />
           <div className="stock-chart-box">
             <Suspense fallback={<div className="stock-candle stock-candle-wait" />}>
               <CandleChart
@@ -107,7 +131,7 @@ export default function StockChart(p: StockChartProps) {
                 type={p.type}
                 tone={tone}
                 baseline={chart.first.close}
-                show={p.show}
+                show={drawn}
                 hasVolume={hasVolume}
                 lines={lines}
                 marks={marks}
@@ -122,11 +146,12 @@ export default function StockChart(p: StockChartProps) {
                 chart={chart}
                 type={p.type}
                 decimals={p.decimals}
-                show={p.show}
+                show={drawn}
                 hasVolume={hasVolume}
                 lines={lines}
                 hover={hover}
                 layout={layout}
+                liveDay={p.liveDay ?? null}
               />
             )}
           </div>

@@ -13,6 +13,10 @@ interface ChartToolbarProps {
   interval: ChartInterval;
   type: ChartType;
   show: Toggles;
+  /** 지금 그리는 지표(1일이면 볼린저·RSI·MACD 쉼) */
+  drawn: Toggles;
+  /** 1일(분봉): 봉 버튼 셋 다 흐림, 지표 일부 흐림 */
+  minute: boolean;
   hasVolume: boolean;
   onRange: (r: ChartRange) => void;
   onInterval: (i: ChartInterval) => void;
@@ -63,10 +67,11 @@ export default function ChartToolbar(p: ChartToolbarProps) {
           <div className="stock-toolbar-scroll">
             <div className="stock-btn-group" role="group" aria-label={TEXT.intervalGroup}>
               {INTERVALS.map((i) => {
-                const dim = !allowed(p.range, i.value);
+                const dim = p.minute || !allowed(p.range, i.value);
+                const tip = p.minute ? TEXT.tipIntervalMinute : dim ? TEXT.tipIntervalOff[i.value] : TEXT.tipInterval[i.value];
                 return (
-                  <Tooltip key={i.value} text={dim ? TEXT.tipIntervalOff[i.value] : TEXT.tipInterval[i.value]} tapOnMobile={dim}>
-                    <Btn on={i.value === p.interval} dim={dim} onClick={dim ? () => {} : () => onInterval(i.value)}>
+                  <Tooltip key={i.value} text={tip} tapOnMobile={dim}>
+                    <Btn on={!p.minute && i.value === p.interval} dim={dim} onClick={dim ? () => {} : () => onInterval(i.value)}>
                       {i.label}
                     </Btn>
                   </Tooltip>
@@ -83,7 +88,7 @@ export default function ChartToolbar(p: ChartToolbarProps) {
               ))}
             </div>
           </div>
-          <IndicatorMenu show={p.show} hasVolume={p.hasVolume} open={open} setOpen={setOpen} onToggle={p.onToggle} />
+          <IndicatorMenu show={p.show} drawn={p.drawn} minute={p.minute} hasVolume={p.hasVolume} open={open} setOpen={setOpen} onToggle={p.onToggle} />
         </div>
       </div>
     </div>

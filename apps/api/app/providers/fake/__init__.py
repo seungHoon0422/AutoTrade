@@ -4,8 +4,11 @@
   고가·저가 = max·min(시, 종) ± step, 거래량 = volume × (1 + ((i+phase) mod 5)) (volume 없으면 None).
   날짜 = 끝 날짜에서 거꾸로 평일 1320개(휴일 없음). "quote"가 없는 종목 = 시세 실패 경로.
 - 순위(D99): "board"의 kr 행에서 정렬을 계산한다. "us"가 없음 = unavailable 경로.
-- 현재가 = board의 last(있으면), 아니면 마지막 종가. 분봉·투자자 동향·장 운영·가격제한·환율도 공식으로 만든 가짜.
-- 미국 투자자 동향은 기능 자체를 선언하지 않는다 = "지원 안 함" 경로.
+- 현재가 = board의 last(있으면), 아니면 마지막 종가. 기준 시각 = board의 as_of_{시장}(없으면 as_of, 미국은 null = 시각 없음).
+  분봉·투자자 동향·장 운영·가격제한·환율도 공식으로 만든 가짜.
+- 종목 정보(S11b): 픽스처 name_en·kind·leverage·listed_on·notices·suspended(없으면 null·일반 주식).
+- 환율 rate(at): at의 한국 날짜 이하 마지막 봉 종가, 기준 시각 = 그 날 15:30 KST.
+- 미국 투자자 동향·미국 지수 현재가는 기능 자체를 선언하지 않는다 = "지원 안 함" 경로.
 """
 from __future__ import annotations
 
@@ -47,8 +50,8 @@ def dates(end: str, days: int = DAYS) -> list[str]:
 
 
 class FakeFeeds:
-    def __init__(self, fixture_path: Path = FIXTURE_PATH) -> None:
-        self.fixture_path = fixture_path
+    def __init__(self, fixture_path: Path | None = None) -> None:
+        self.fixture_path = fixture_path or FIXTURE_PATH  # 부를 때 읽음: 테스트가 실패 경로 픽스처로 바꿔 낄 수 있게
 
     def _data(self) -> dict[str, Any]:
         return json.loads(self.fixture_path.read_text(encoding="utf-8"))
@@ -80,8 +83,8 @@ class FakeFeeds:
 
     # ---- 목록·종목 정보 ----------------------------------------------------------------
     def universe(self, market: Market) -> list[StockBrief]:
-        return [StockBrief(Ref(market, s["code"]), s["name"], "stock", market != "kr" or s["code"][5] == "0",
-                           s["exchange"], s.get("shares"))
+        return [StockBrief(Ref(market, s["code"]), s["name"], s.get("kind", "stock"),
+                           market != "kr" or s["code"][5] == "0", s["exchange"], s.get("shares"), s.get("name_en"))
                 for s in self._data()["stocks"] if s["market"] == market]
 
     def info(self, refs: Sequence[Ref]) -> dict[Ref, StockInfo]:
@@ -90,20 +93,23 @@ class FakeFeeds:
         for ref in refs:
             s = self._entry(data, ref) if ref.scope in ("kr", "us") else None
             if s is not None:
-                out[ref] = StockInfo(ref, s["name"], None, s["exchange"], "stock",
-                                     ref.scope != "kr" or ref.code[5] == "0", None, s.get("shares"), None, False,
-                                     CURRENCY[ref.scope])  # type: ignore[arg-type]
+                lev = s.get("leverage")
+                out[ref] = StockInfo(ref, s["name"], s.get("name_en"), s["exchange"], s.get("kind", "stock"),
+                                     ref.scope != "kr" or ref.code[5] == "0",
+                                     date.fromisoformat(s["listed_on"]) if s.get("listed_on") else None,
+                                     s.get("shares"), None if lev is None else Decimal(str(lev)),
+                                     bool(s.get("suspended", False)), CURRENCY[ref.scope])  # type: ignore[arg-type]
         return out
 
     # ---- 시세 -----------------------------------------------------------------------
     def quotes(self, refs: Sequence[Ref]) -> dict[Ref, Quote]:
         data = self._data()
         board = data.get("board", {})
-        as_of = aware(board.get("as_of"))
         out = {}
         for ref in refs:
             row = next((r for r in board.get(ref.scope, []) if r["code"] == ref.code), None)
             if row is not None:
+                as_of = aware(board.get(f"as_of_{ref.scope}", board.get("as_of")))
                 out[ref] = Quote(ref, Decimal(str(row["last"])), as_of, CURRENCY[ref.scope])  # type: ignore[arg-type]
                 continue
             try:
@@ -116,7 +122,7 @@ class FakeFeeds:
     def daily(self, ref: Ref, since: date) -> list[Ohlcv]:
         return [b for b in self._bars(self._data(), ref) if b.t >= since]  # type: ignore[operator]
 
-    def minutes(self, ref: Ref, day: date) -> list[Ohlcv]:
+    def minutes(self, ref: Ref, day: date, after: datetime | None = None) -> list[Ohlcv]:
         if ref.scope != "kr":
             raise Unsupported(ref.scope)
         bars = self._bars(self._data(), ref)
@@ -128,7 +134,7 @@ class FakeFeeds:
             c = close + step * (abs(i % 20 - 10) - 5)
             out.append(Ohlcv((start + timedelta(minutes=i + 1)).astimezone(timezone.utc), c, c + step, c - step, c,
                              1000 * (1 + i % 5)))
-        return out
+        return out if after is None else [b for b in out if b.t > after]  # type: ignore[operator]
 
     def ranking(self, market: Market, kind: str) -> Ranking:
         data = self._data()
@@ -151,7 +157,8 @@ class FakeFeeds:
         else:
             raise Unsupported(kind)
         ranked = [RankingRow(i + 1, x.ref, x.last, x.base, x.change, x.volume, x.amount) for i, x in enumerate(rows)]
-        return Ranking(aware(board.get("as_of")), CURRENCY[market], ranked)  # type: ignore[arg-type]
+        as_of = aware(board.get(f"as_of_{market}", board.get("as_of")))
+        return Ranking(as_of, CURRENCY[market], ranked, CURRENCY[market])  # type: ignore[arg-type]
 
     # ---- 그 밖 (가짜 공식) ---------------------------------------------------------------
     def investor_flow(self, ref: Ref, count: int) -> list[FlowDay]:
@@ -172,15 +179,20 @@ class FakeFeeds:
         day = local.date()
         if day.weekday() >= 5:
             phase = "holiday"
+        elif local.time() < hours[0][1]:
+            phase = "before"
         else:
             phase = next((p for p, s, e in hours if s <= local.time() < e), "closed")
+        prev = day - timedelta(days=1)
+        while prev.weekday() >= 5:
+            prev -= timedelta(days=1)
         edges = []
         for offset in range(0, 4):
             d = day + timedelta(days=offset)
             if d.weekday() < 5:
                 edges += [datetime.combine(d, t, tz) for _, s, e in hours for t in (s, e)]
         nxt = min((t for t in edges if t > local), default=None)
-        return Session(market, day, phase, None if nxt is None else nxt.astimezone(timezone.utc))
+        return Session(market, day, phase, None if nxt is None else nxt.astimezone(timezone.utc), prev)
 
     def limits(self, ref: Ref) -> PriceLimits:
         data = self._data()
@@ -191,15 +203,23 @@ class FakeFeeds:
         return PriceLimits(last * Decimal("1.3"), last * Decimal("0.7"), at)
 
     def notices(self, ref: Ref) -> list[Notice]:
-        if self._entry(self._data(), ref) is None:
+        s = self._entry(self._data(), ref)
+        if s is None:
             raise NotFound(ref.code)
-        return []
+        return [Notice(n["code"], date.fromisoformat(n["start"]) if n.get("start") else None,
+                       date.fromisoformat(n["end"]) if n.get("end") else None) for n in s.get("notices", [])]
 
     def rate(self, pair: str, at: datetime | None = None) -> FxRate:
         if pair != "USDKRW":
             raise Unsupported(pair)
         data = self._data()
-        last = self._bars(data, Ref("fx", "USDKRW"))[-1]
+        bars = self._bars(data, Ref("fx", "USDKRW"))
+        if at is not None:
+            day = at.astimezone(KST).date()
+            bars = [b for b in bars if b.t <= day]  # type: ignore[operator]
+            if not bars:
+                raise NotFound("fx before data")
+        last = bars[-1]
         return FxRate(pair, last.close, datetime.combine(last.t, time(15, 30), KST).astimezone(timezone.utc))  # type: ignore[arg-type]
 
 
@@ -207,7 +227,7 @@ class FakeProvider:
     name = "fake"
     owner = "fake"
 
-    def __init__(self, fixture_path: Path = FIXTURE_PATH) -> None:
+    def __init__(self, fixture_path: Path | None = None) -> None:
         self._feeds = FakeFeeds(fixture_path)
 
     def connected(self) -> bool:
@@ -224,7 +244,7 @@ class FakeProvider:
         return {
             ListingFeed: (f, kr_us),
             StockInfoFeed: (f, kr_us),
-            QuoteFeed: (f, allscopes),
+            QuoteFeed: (f, frozenset({"kr", "us", "kr_index", "fx"})),  # 미국 지수 현재가 없음 (토스와 같게, D106)
             DailyFeed: (f, allscopes),
             MinuteFeed: (f, frozenset({"kr"})),
             RankingFeed: (f, kr_us),  # us = 픽스처에 없음 → unavailable 경로 (D99)

@@ -1,7 +1,8 @@
 """API: POST /api/onboarding, GET /api/agent, GET /api/agent/harness, POST /api/runs, GET /api/runs/latest,
 GET /api/runs/{id}, GET /api/proposals/latest, POST /api/proposals/{id}/reject·/validate·/approve,
 PUT /api/settings/auto-apply, GET /api/agent/history, POST /api/agent/rollback,
-GET /api/stocks/search, GET /api/stocks/{market}/{code}, GET /api/home, GET /api/market, GET /api/market/{code}, GET /api/board, GET /api/board/preview (D8·D11·D12·D13·D16~D19·D21·D32·D39·D42·D51·D53·D54·D55·D56·D62·D63·D69·D70·D41)."""
+GET /api/stocks/search, GET /api/stocks/{market}/{code}, GET /api/home, GET /api/market, GET /api/market/{code}, GET /api/board, GET /api/board/preview (D8·D11·D12·D13·D16~D19·D21·D32·D39·D42·D51·D53·D54·D55·D56·D62·D63·D69·D70·D41).
+S11 부가 패널(D112): GET /api/stocks/{market}/{code}/live·/info·/investors, GET /api/market/live?codes=."""
 from __future__ import annotations
 
 import json
@@ -381,11 +382,52 @@ def search_stocks(
         raise HTTPException(status_code=503, detail="listing_unavailable") from None
 
 
+def _panel(fn: Any, *args: Any) -> dict[str, Any] | None:
+    """부가 패널: 목록 파일이 없으면 unavailable (D56·D112). 형식 틀림·목록에 없음 → None."""
+    try:
+        return fn(*args)
+    except listing.ListingUnavailable:
+        return stocks.panel("unavailable")
+
+
+@router.get("/stocks/{market}/{code}/live")
+def get_stock_live(
+    market: Literal["kr", "us"],
+    code: str,
+    source: listing.ListingSource = Depends(listing.listing_source),
+    registry: Registry = Depends(get_registry),
+) -> dict[str, Any]:
+    """지금 가격 (S11a·S11c): 현재가·기준 시각·장 상태·전날 대비·오늘 봉. 늘 200, 없는 종목 → live null."""
+    return {"live": _panel(stocks.stock_live, source, registry, market, code)}
+
+
+@router.get("/stocks/{market}/{code}/info")
+def get_stock_info(
+    market: Literal["kr", "us"],
+    code: str,
+    source: listing.ListingSource = Depends(listing.listing_source),
+    registry: Registry = Depends(get_registry),
+) -> dict[str, Any]:
+    """종목 정보 (S11b). 늘 200, 없는 종목 → info null."""
+    return {"info": _panel(stocks.info, source, registry, market, code)}
+
+
+@router.get("/stocks/{market}/{code}/investors")
+def get_stock_investors(
+    market: Literal["kr", "us"],
+    code: str,
+    source: listing.ListingSource = Depends(listing.listing_source),
+    registry: Registry = Depends(get_registry),
+) -> dict[str, Any]:
+    """투자자별 매매 (S11g). 늘 200, 없는 종목 → investors null. 미국 = unsupported(외부 호출 0)."""
+    return {"investors": _panel(stocks.investors, source, registry, market, code)}
+
+
 @router.get("/stocks/{market}/{code}", response_model=None)
 def get_stock(
     market: Literal["kr", "us"],
     code: str,
-    rng: Literal["1m", "3m", "6m", "1y", "3y", "5y"] = Query("1y", alias="range"),
+    rng: Literal["1d", "1m", "3m", "6m", "1y", "3y", "5y"] = Query("1y", alias="range"),
     interval: Literal["d", "w", "m"] = Query("d"),
     user_id: int = Depends(current_user_id),
     source: listing.ListingSource = Depends(listing.listing_source),
@@ -450,10 +492,16 @@ def get_market(registry: Registry = Depends(get_registry)) -> dict[str, Any]:
     return {"items": market.items(registry)}
 
 
+@router.get("/market/live")
+def get_market_live(codes: str = Query("", max_length=60), registry: Registry = Depends(get_registry)) -> dict[str, Any]:
+    """시장 칸 지금 값만 (S11e). 표에 있는 코드만, 없는 코드는 빠짐(외부 호출 0)."""
+    return {"items": market.lives(registry, [c for c in codes.split(",") if c])}
+
+
 @router.get("/market/{code}", response_model=None)
 def get_market_index(
     code: str,
-    rng: Literal["1m", "3m", "6m", "1y", "3y", "5y"] = Query("1y", alias="range"),
+    rng: Literal["1d", "1m", "3m", "6m", "1y", "3y", "5y"] = Query("1y", alias="range"),
     interval: Literal["d", "w", "m"] = Query("d"),
     user_id: int = Depends(current_user_id),
     registry: Registry = Depends(get_registry),

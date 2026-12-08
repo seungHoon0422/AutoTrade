@@ -258,7 +258,8 @@ def test_fx_rate(tmp_path):
 
 @pytest.mark.parametrize("example, now, phase, nxt", [
     ("businessDay", datetime(2026, 3, 25, 1, 0, tzinfo=timezone.utc), "regular", "2026-03-25T06:30:00+00:00"),
-    ("businessDay", datetime(2026, 3, 24, 22, 0, tzinfo=timezone.utc), "closed", "2026-03-24T23:00:00+00:00"),
+    ("businessDay", datetime(2026, 3, 24, 22, 0, tzinfo=timezone.utc), "before", "2026-03-24T23:00:00+00:00"),
+    ("businessDay", datetime(2026, 3, 25, 12, 0, tzinfo=timezone.utc), "closed", "2026-03-25T23:00:00+00:00"),
     ("businessDay", datetime(2026, 3, 25, 7, 0, tzinfo=timezone.utc), "after", "2026-03-25T11:00:00+00:00"),
     ("holidayToday", datetime(2026, 5, 5, 1, 0, tzinfo=timezone.utc), "holiday", "2026-05-05T23:00:00+00:00"),
 ])
@@ -324,6 +325,93 @@ def test_429_blocks_group_without_retry(tmp_path):
         f.info([KR])  # 그 그룹은 Retry-After까지 막힘(네트워크 안 감)
     assert server.paths().count(tc.STOCKS) == 1
     assert KR in f.quotes([KR])  # 다른 그룹은 그대로
+
+
+def _rate_feeds(tmp_path, server, sleeps):
+    return TossProvider(("cid", Secret("s3cr3t-value")), tc.HOST, tmp_path, transport=httpx.MockTransport(server),
+                        now=lambda: NOW, sleep=sleeps.append)._feeds
+
+
+def test_429_waits_retry_after_then_retries(tmp_path):
+    """일시 429: Retry-After(3초 이하)만큼 기다렸다 같은 요청을 다시 → 성공 (QA 반려 1)."""
+    n = {"v": 0}
+
+    def handler(req):
+        if req.url.path == tc.STOCKS:
+            n["v"] += 1
+            if n["v"] == 1:
+                return httpx.Response(429, headers={"Retry-After": "1"}, json=ex("/api/v1/stocks", "default", "429"))
+            return httpx.Response(200, json={"result": ex("/api/v1/stocks", "multiple")["result"]})
+        return None
+
+    sleeps = []
+    got = _rate_feeds(tmp_path, Server(handler=handler), sleeps).info([KR])
+    assert KR in got and n["v"] == 2
+    assert any(0.5 < s <= 1.0 for s in sleeps)  # 막힌 시간만큼 기다림
+
+
+def test_429_backoff_without_header_and_gives_up_after_two(tmp_path):
+    calls = []
+
+    def handler(req):
+        if req.url.path == tc.STOCKS:
+            calls.append(1)
+            return httpx.Response(429, json=ex("/api/v1/stocks", "default", "429"))
+        return None
+
+    sleeps = []
+    with pytest.raises(RateLimited):
+        _rate_feeds(tmp_path, Server(handler=handler), sleeps).info([KR])
+    assert len(calls) == 3  # 처음 + 다시 2회
+    waits = [s for s in sleeps if s >= 0.3]
+    assert len(waits) == 2 and waits[0] <= 0.5 and waits[1] <= 1.0  # 0.5초, 1초 백오프
+
+
+def test_rate_spacing_from_start():
+    """처음부터 몰아 쓰지 않음: 첫 요청만 바로, 다음부터 1 ÷ 한도 간격 (시작 직후 1초 몰림 429 방지)."""
+    from app.providers.http import _Bucket
+
+    sleeps = []
+    b = _Bucket(4.0, sleeps.append)
+    for _ in range(3):
+        b.take()
+    assert len(sleeps) == 2 and all(0.2 < s <= 0.25 for s in sleeps)
+
+
+def test_chart_group_is_serial(tmp_path):
+    """차트 그룹은 동시에 하나씩 (여러 페이지·여러 칸이 한꺼번에 몰리지 않게)."""
+    import time as _time
+
+    live = {"now": 0, "max": 0}
+    lock = threading.Lock()
+
+    def handler(req):
+        if req.url.path == tc.CANDLES:
+            with lock:
+                live["now"] += 1
+                live["max"] = max(live["max"], live["now"])
+            _time.sleep(0.02)
+            with lock:
+                live["now"] -= 1
+            return httpx.Response(200, json=ex("/api/v1/candles", "minuteCandles"))
+        return None
+
+    f = feeds(tmp_path, Server(handler=handler))
+    threads = [threading.Thread(target=lambda: f.minutes(KR, date(2026, 3, 25))) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert live["max"] == 1
+
+
+def test_index_minutes_keep_timestamp(tmp_path):
+    """지표 분봉도 받은 시각 그대로(D118): 09:31·09:32 → 1분 더하지 않음."""
+    body = ex("/api/v1/candles", "minuteCandles")
+    server = Server({"/api/v1/market-indicators/KOSPI/candles": body})
+    bars = feeds(tmp_path, server).minutes(Ref("kr_index", "KS11"), date(2026, 3, 25))
+    assert [b.t for b in bars] == [datetime(2026, 3, 25, 0, 31, tzinfo=timezone.utc),
+                                   datetime(2026, 3, 25, 0, 32, tzinfo=timezone.utc)]
 
 
 def test_5xx_and_network_retry_once(tmp_path):
@@ -584,7 +672,7 @@ def test_get_registry_modes(monkeypatch, tmp_path):
     monkeypatch.delenv("AUTOTRADE_PRICES", raising=False)
     reg = get_registry()
     assert set(reg.providers) == {"toss", "fdr"} and reg.primary == "toss" and reg.writes_files
-    assert reg.get(DailyFeed, "kr")[0] == "fdr" and reg.get(DailyFeed, "us_index")[0] == "fdr"
+    assert reg.get(DailyFeed, "kr")[0] == "fdr" and reg.get(DailyFeed, "us_index")[0] == "fdr"  # 키 없음 → FDR
     assert reg.get(ListingFeed, "kr")[0] == "fdr"
     with pytest.raises(NotConnected):
         reg.get(RankingFeed, "kr")
@@ -593,7 +681,8 @@ def test_get_registry_modes(monkeypatch, tmp_path):
     monkeypatch.setenv("TOSS_CLIENT_SECRET", "xyz")
     keyed = get_registry()
     assert keyed is not reg and keyed.get(RankingFeed, "kr")[0] == "toss"
-    assert keyed.get(DailyFeed, "kr")[0] == "fdr"  # 차트 일봉은 S11c 전까지 FDR(화면 그대로)
+    assert keyed.get(DailyFeed, "kr")[0] == "toss" and keyed.get(ListingFeed, "us")[0] == "toss"  # S11c·S11f
+    assert keyed.get(DailyFeed, "us_index")[0] == "fdr" and keyed.get(DailyFeed, "fx")[0] == "fdr"  # D106
     monkeypatch.setenv("MARKET_DATA_PROVIDER", "fdr")
     only = get_registry()
     assert set(only.providers) == {"fdr"}
@@ -659,11 +748,12 @@ def test_contract_fake_covers_every_capability():
     assert f[MinuteFeed][0].minutes(KR, date(2026, 12, 4))[0].t.tzinfo == timezone.utc
     r = f[RankingFeed][0].ranking("kr", "amount")
     assert [x.rank for x in r.rows] == list(range(1, len(r.rows) + 1)) and r.as_of.tzinfo == timezone.utc
-    with pytest.raises(Unavailable):
-        f[RankingFeed][0].ranking("us", "amount")
+    us = f[RankingFeed][0].ranking("us", "amount")  # S11f 가짜 미국 표
+    assert us.rows[0].ref.code == "MSFT" and us.as_of is None and us.amount_currency == "USD"
     flow = f[InvestorFlowFeed][0].investor_flow(KR, 20)
     assert len(flow) == 20 and flow[0].provisional and flow[0].day > flow[1].day
-    assert f[SessionFeed][0].session("kr", now).phase in ("pre", "regular", "after", "day", "closed", "holiday")
+    assert f[SessionFeed][0].session("kr", now).phase == "closed"  # 가짜 시계 12-04 20:00 KST
+    assert f[SessionFeed][0].session("us", now).phase == "pre"  # 06:00 ET
     lim = f[LimitsFeed][0].limits(KR)
     assert lim.upper > lim.lower
     assert f[FxFeed][0].rate("USDKRW").at.tzinfo == timezone.utc

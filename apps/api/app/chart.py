@@ -50,7 +50,8 @@ def candles(bars: list[Ohlcv], decimals: int) -> list[Candle]:
 
 
 def allowed(rng: str, interval: str) -> bool:
-    return rng in ALLOWED.get(interval, set())
+    """1d(분봉, S11d)는 봉 단위와 상관없이 허용(봉 버튼은 흐림, 서버는 interval을 안 씀)."""
+    return rng == "1d" or rng in ALLOWED.get(interval, set())
 
 
 def _num(decimals: int, value: Decimal) -> int | float:
@@ -167,4 +168,23 @@ def view(decimals: int, daily: list[Candle], rng: str, interval: str) -> dict[st
             "change_pct": p_pct,
         },
         "days": days,
+    }
+
+
+def minute_view(decimals: int, bars: list[Candle]) -> dict[str, Any]:
+    """1일 차트(분봉, S11d): 봉 날짜 자리 = 봉 끝 시각 ISO(한국 시각). 기간 = 그날 전체.
+    처음 막대 종가 대비 등락, 최고·최저 = 분봉 고가·저가(같으면 이른 시각). bars는 1개 이상(candles()를 거친 값)."""
+    high, low = _extremes(bars)
+    change, pct = diff(decimals, bars[0][4], bars[-1][4])
+    return {
+        "range": "1d",
+        "interval": "min",
+        "bars": [list(b) for b in bars],
+        "from": 0,
+        "first": _close(bars[0]),
+        "last": _close(bars[-1]),
+        "high": {"date": high[0], "price": high[2]},
+        "low": {"date": low[0], "price": low[3]},
+        "change": change,
+        "change_pct": pct,
     }

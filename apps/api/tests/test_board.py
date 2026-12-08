@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from app import board
+from app.providers import registry
 from app.listing import FakeListing
 from app.providers.base import RankingFeed, Ranking, RankingRow, Ref
 from app.providers.fake import FakeFeeds, FakeProvider
@@ -67,9 +68,31 @@ def test_gainers_losers_signs(client):
     assert [r["change_pct"] for r in down] == sorted(r["change_pct"] for r in down)
 
 
-def test_fake_us_is_unavailable_path(client):
+def test_fake_us_is_unavailable_path(client, tmp_path, monkeypatch):
+    """D99 실패 경로: 테스트 전용 픽스처(board.us 없음)."""
+    from app.providers import fake
+
+    data = json.loads(fake.FIXTURE_PATH.read_text("utf-8"))
+    del data["board"]["us"]
+    path = tmp_path / "fake_no_us.json"
+    path.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
+    monkeypatch.setattr(fake, "FIXTURE_PATH", path)
+    registry.reset()
     res = client.get("/api/board", params={"market": "us"}).json()
     assert res["state"] == "unavailable" and res["rows"] == [] and res["currency"] == "USD"
+
+
+def test_fake_us_board_sorted_by_formula(client):
+    """S11f 가짜 미국 표: board.us 손계산 순서, 금액 USD, 기준 시각 없음, 장 상태 프리마켓."""
+    res = client.get("/api/board", params={"market": "us"}).json()
+    assert res["state"] == "ok" and res["as_of"] is None and res["amount_currency"] == "USD"
+    assert [r["code"] for r in res["rows"]] == ["MSFT", "BRK-B", "IBM", "AAPL", "NVDA"]
+    assert res["rows"][0]["name"] == "마이크로소프트" and res["rows"][0]["amount"] == 16750000000.0
+    assert res["session"]["phase"] == "pre"
+    up = client.get("/api/board", params={"market": "us", "sort": "gainers"}).json()["rows"]
+    assert [(r["code"], r["change_pct"]) for r in up] == [("MSFT", 0.75)]
+    down = client.get("/api/board", params={"market": "us", "sort": "losers"}).json()["rows"]
+    assert [r["code"] for r in down] == ["NVDA", "BRK-B", "AAPL", "IBM"]
 
 
 def test_bad_params_422(client):
@@ -227,7 +250,7 @@ def test_gitignore_and_env_example():
 
 def test_fixture_board_note_matches():
     data = json.loads((APP_DIR.parent / "fixtures" / "fake_stocks.json").read_text("utf-8"))
-    assert "us" not in data["board"] and len(data["board"]["kr"]) == 11
+    assert len(data["board"]["us"]) == 5 and len(data["board"]["kr"]) == 11 and data["board"]["as_of_us"] is None
 
 
 # ---- 상세 머리 거래대금 (S10c, D102) ---------------------------------------------------

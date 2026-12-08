@@ -1,15 +1,17 @@
 /** 종목 화면 문구 (S7a.design 4절, S7b.design 4절, S9a.design 6절).
  * 종목을 평가하는 말, 사고팔기 권유, 지표 해석 말은 없다(절대 규칙 6, D89). */
-import type { BoardSort, ChartInterval, ChartRange, Exchange } from "../api";
+import type { BoardSort, ChartInterval, ChartRange, Exchange, StockKind } from "../api";
 
 export const EXCHANGE: Record<Exchange, string> = {
   KOSPI: "코스피",
   KOSDAQ: "코스닥",
   NASDAQ: "나스닥",
   NYSE: "뉴욕",
+  AMEX: "아멕스",
 };
 
 export const RANGES: { value: ChartRange; label: string }[] = [
+  { value: "1d", label: "1일" },
   { value: "1m", label: "1개월" },
   { value: "3m", label: "3개월" },
   { value: "6m", label: "6개월" },
@@ -30,7 +32,7 @@ export const DEFAULT_INTERVAL: ChartInterval = "d";
 
 /** 봉 단위마다 고를 수 있는 기간 (서버 chart.ALLOWED와 같음, D82) */
 const ALLOWED: Record<ChartInterval, ChartRange[]> = {
-  d: ["1m", "3m", "6m", "1y", "3y", "5y"],
+  d: ["1d", "1m", "3m", "6m", "1y", "3y", "5y"],
   w: ["3m", "6m", "1y", "3y", "5y"],
   m: ["1y", "3y", "5y"],
 };
@@ -124,7 +126,7 @@ export const TEXT = {
   w52High: "52주 최고",
   w52Low: "52주 최저",
   marketCap: "시가총액",
-  shares: "상장주식수",
+  shares: "발행주식수",
   sharesUnit: (n: string) => `${n} 주`,
   /** 넓은 머리 (S10c.design 5절) */
   range1d: "1일 범위",
@@ -132,7 +134,6 @@ export const TEXT = {
   srRange1d: (low: string, high: string) => `오늘 ${low}에서 ${high} 사이였어요.`,
   srRange52w: (low: string, high: string) => `52주 동안 ${low}에서 ${high} 사이였어요.`,
   amount: "거래대금",
-  tipShares: (n: string) => `상장주식수 ${n} 주`,
   dailyTitle: "일별 시세",
   /** 일별 시세 */
   dailyOpen: "일별 시세 보기",
@@ -157,10 +158,8 @@ export const TEXT = {
     { value: "volume", label: "거래량", tip: "기준 시각까지 거래된 주식 수예요." },
     { value: "gainers", label: "상승률", tip: "전날 종가보다 많이 오른 순서예요." },
     { value: "losers", label: "하락률", tip: "전날 종가보다 많이 내린 순서예요." },
-    { value: "cap", label: "시가총액", tip: "주가에 상장주식수를 곱한 값이에요." },
+    { value: "cap", label: "시가총액", tip: "주가에 발행주식수를 곱한 값이에요." },
   ] as { value: BoardSort; label: string; tip: string }[],
-  asOfTime: (day: string, hm: string) => `${day} ${hm} 기준`,
-  asOfClose: (day: string) => `${day} 마감 기준`,
   colRank: "순위",
   colName: "종목",
   colPrice: "현재가",
@@ -168,7 +167,7 @@ export const TEXT = {
   colAmount: "거래대금",
   colVolume: "거래량",
   colCap: "시가총액",
-  boardCaption: (sort: string, asOf: string) => `${sort} 순 국내 종목, ${asOf}`,
+  boardCaption: (sort: string, asOf: string) => (asOf ? `${sort} 순 국내 종목, ${asOf}` : `${sort} 순 국내 종목`),
   srPct: (pct: string, up: boolean) => `${pct} ${up ? "올랐어요" : "내렸어요"}`,
   boardError: "종목 시세를 받지 못했어요.",
   boardNotConnected: "종목 표는 토스증권을 연결하면 보여요.",
@@ -180,4 +179,61 @@ export const TEXT = {
   relHeld: (year: number, buy: string) => `내 에이전트가 ${year}년 모의매매에서 ${buy}에 샀고 끝까지 들고 있었어요.`,
   relBought: (year: number, buy: string) => `내 에이전트가 ${year}년 모의매매에서 ${buy}에 샀어요.`,
   relLink: (date: string) => `${date} 기록 보기`,
+  /* ---- S11 토스 연결 (S11.design 9절) ---- */
+  asOf: (time: string) => `${time} 기준`,
+  srAsOf: (label: string, time: string | null) => (time ? `${label}, ${time} 기준` : label),
+  staleTip: (time: string) => `${time} 뒤로 새 값을 받지 못했어요.`,
+  lastClose: "지난 종가",
+  tipPhase: {
+    pre: "정규장 전에 열리는 거래예요.",
+    after: "정규장 뒤에 열리는 거래예요.",
+    day: "한국 낮 시간에 열리는 거래예요.",
+  } as Record<string, string>,
+  unsupported: "이 정보는 지금 연결된 곳에서 안 줘요.",
+  /** 종목 정보 (S11b) */
+  kind: { etf: "ETF", etn: "ETN", reit: "리츠", dr: "예탁증서", fund: "인프라펀드" } as Partial<Record<StockKind, string>>,
+  leverage: (n: number) => `${n < 0 ? "−" : ""}${Math.abs(n)}배`,
+  notice: {
+    LIQUIDATION_TRADING: "정리매매",
+    OVERHEATED: "단기과열종목",
+    INVESTMENT_WARNING: "투자경고",
+    INVESTMENT_RISK: "투자위험",
+    STOCK_WARRANTS: "신주인수권",
+  } as Record<string, string>,
+  noticeOther: "거래소 지정 사항",
+  suspended: "거래정지",
+  period: (start: string, end: string) => `${start}~${end}`,
+  since: (start: string) => `${start}부터`,
+  infoToggle: "종목 정보",
+  upperLimit: "상한가",
+  lowerLimit: "하한가",
+  listedOn: "상장일",
+  usd: (v: string) => `${v} 달러`,
+  more: "더 보기",
+  less: "접기",
+  /** 1일 차트 (S11d) */
+  inProgress: "장 중",
+  tipIntervalMinute: "1일은 1분 막대로만 볼 수 있어요.",
+  tipFromMonth: (name: string) => `${name}는 1개월부터 볼 수 있어요.`,
+  minuteNotConnected: "1일 차트는 토스증권을 연결하면 보여요.",
+  /** 종목 표 국내/미국 (S11f) */
+  marketTabs: "시장",
+  tabKr: "국내",
+  tabUs: "미국",
+  dollar: (label: string) => `${label}(달러)`,
+  usNotConnected: "미국 종목 표는 토스증권을 연결하면 보여요.",
+  tipCapOff: "미국 시가총액은 지금 계산할 수 없어요.",
+  boardCaptionUs: (sort: string, asOf: string) => (asOf ? `${sort} 순 미국 종목, ${asOf}` : `${sort} 순 미국 종목`),
+  /** 투자자별 매매 (S11g) */
+  invTitle: "투자자별 매매",
+  invIndividual: "개인",
+  invForeign: "외국인",
+  invInstitution: "기관",
+  invRate: "외국인 보유율",
+  invRateShort: "보유율",
+  invDate: "날짜",
+  provisional: "잠정",
+  invNotConnected: "투자자별 매매는 토스증권을 연결하면 보여요.",
+  invFailed: "투자자별 매매를 받지 못했어요.",
+  invCaption: "최근 20거래일 투자자별 순매수, 단위 주",
 };

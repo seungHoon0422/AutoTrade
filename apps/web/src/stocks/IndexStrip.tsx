@@ -1,15 +1,18 @@
-/** /stocks 지수 줄 (S10b.design 1·3절, S9b MarketGrid 대신): 6칸 한 줄(768~1279 3칸×2줄, 767 이하 2칸×3줄).
- * 칸 = 이름 / 값 / 전날 대비 + 오른쪽 위 작은 추이(1개월). 날짜는 칸에 올리면 툴팁. 칸 전체가 지수 화면 입구.
+/** /stocks 지수 줄 (S10b.design 1·3절, S11.design 4절): 6칸 한 줄(768~1279 3칸×2줄, 767 이하 2칸×3줄).
+ * 칸 = 이름 / 값 / 전날 대비 + 장 상태(MarketState) + 오른쪽 위 작은 추이(1개월). 코스피·코스닥·원/달러는 지금 값(30·60초),
+ * 미국 지수는 "지난 종가"와 날짜 툴팁. 지금 값이 없으면(키 없음) S10b 그대로 날짜 툴팁. 칸 전체가 지수 화면 입구.
  * 순서 고정, 순위·평가 말 없음. 칸 하나 실패는 그 칸만 "받지 못했어요". 서버 꺼짐은 이 자리에 한 번. */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { getMarket, type MarketItem } from "../api";
+import { getMarket, type Live, type MarketItem, type Panel } from "../api";
 import ErrorLine from "../components/ErrorLine";
 import LineChart from "../components/LineChart";
 import Tooltip from "../components/Tooltip";
 import { formatAbsPct, formatDate, formatNum, formatSignedPct } from "../format";
+import MarketState from "./MarketState";
 import { indexMoney } from "./money";
 import { TEXT } from "./stockText";
+import { cellValue, useMarketLive } from "./useMarketLive";
 
 type Phase = "loading" | "error" | "ready";
 
@@ -27,6 +30,7 @@ export default function IndexStrip({ onServerError, onRetry }: IndexStripProps) 
   const alive = useRef(true);
   const report = useRef(onServerError);
   report.current = onServerError;
+  const live = useMarketLive(phase === "ready");
 
   const load = useCallback(async () => {
     try {
@@ -70,7 +74,7 @@ export default function IndexStrip({ onServerError, onRetry }: IndexStripProps) 
         {phase === "ready" &&
           items.map((item) => (
             <li key={item.code} className="strip-cell">
-              <Cell item={item} />
+              <Cell item={item} polled={live[item.code]} />
             </li>
           ))}
       </ul>
@@ -78,8 +82,9 @@ export default function IndexStrip({ onServerError, onRetry }: IndexStripProps) 
   );
 }
 
-function Cell({ item }: { item: MarketItem }) {
-  if (item.error || !item.last) {
+function Cell({ item, polled }: { item: MarketItem; polled?: Panel<Live> }) {
+  const v = cellValue(item, polled);
+  if (!v) {
     return (
       <div className="strip-link">
         <span className="strip-name">{item.name}</span>
@@ -88,17 +93,21 @@ function Cell({ item }: { item: MarketItem }) {
     );
   }
   const money = indexMoney(item.unit, item.decimals);
-  const change = item.change ?? null;
-  const pct = item.change_pct ?? null;
+  const { change, pct } = v;
   const dir = change === null || change === 0 ? "flat" : change > 0 ? "up" : "down";
   const tone = dir === "up" ? "sim-up" : dir === "down" ? "sim-down" : "";
   const spark = item.spark ?? [];
   const sparkChange = spark.length > 1 ? spark[spark.length - 1][1] - spark[0][1] : 0;
-  return (
-    <Tooltip text={TEXT.tipCloseOn(formatDate(item.last.date))}>
-      <Link to={`/stocks/index/${item.code}`} className="strip-link">
-        <span className="strip-name">{item.name}</span>
-        <span className="strip-value">{money.price(item.last.close)}</span>
+  const state = v.live ? (
+    <MarketState className="strip-state" session={v.live.session} at={v.live.at} stale={v.stale} />
+  ) : v.lastClose ? (
+    <MarketState className="strip-state" lastCloseDay={v.day} />
+  ) : null;
+  const link = (
+    <Link to={`/stocks/index/${item.code}`} className="strip-link">
+      <span className="strip-name">{item.name}</span>
+      <span className="strip-value">{money.price(v.value)}</span>
+      <span className="strip-line3">
         {change !== null && pct !== null && (
           <>
             <span className={`strip-change ${tone}`} aria-hidden="true">
@@ -109,17 +118,18 @@ function Cell({ item }: { item: MarketItem }) {
               {formatSignedPct(pct)}
               <span className="strip-change-abs">)</span>
             </span>
-            <span className="sim-sr">
-              {TEXT.srMarketItem(formatDate(item.last.date), money.price(item.last.close), formatAbsPct(pct), dir)}
-            </span>
+            <span className="sim-sr">{TEXT.srMarketItem(formatDate(v.day), money.price(v.value), formatAbsPct(pct), dir)}</span>
           </>
         )}
-        <span className="strip-spark" aria-hidden="true">
-          {spark.length > 1 && (
-            <LineChart values={spark.map((p) => p[1])} tone={sparkChange > 0 ? "up" : sparkChange < 0 ? "down" : "flat"} label="" />
-          )}
-        </span>
-      </Link>
-    </Tooltip>
+        {state}
+      </span>
+      <span className="strip-spark" aria-hidden="true">
+        {spark.length > 1 && (
+          <LineChart values={spark.map((p) => p[1])} tone={sparkChange > 0 ? "up" : sparkChange < 0 ? "down" : "flat"} label="" />
+        )}
+      </span>
+    </Link>
   );
+  // 지금 값이 아니면(키 없음) S10b 날짜 툴팁. 미국 지수는 상태 라벨이 툴팁을 맡는다
+  return v.live || v.lastClose ? link : <Tooltip text={TEXT.tipCloseOn(formatDate(v.day))}>{link}</Tooltip>;
 }

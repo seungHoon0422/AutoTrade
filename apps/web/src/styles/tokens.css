@@ -13,6 +13,8 @@
   --down: #2b59c3; /* 하락: 숫자·차트 전용 */
   --up-bg: color-mix(in srgb, var(--up) 10%, white); /* 종목 표 등락률 칸 바탕 (S10b) */
   --down-bg: color-mix(in srgb, var(--down) 10%, white);
+  --warn: #a15c00; /* 거래소 지정 사항·거래정지 배지 글자 (S11). 숫자·차트·버튼엔 안 씀 */
+  --warn-bg: #fff4de; /* 같은 배지 바탕 */
   /* 이동평균 선 (S9a-2, 차트 전용). 빨강·파랑·보라를 피하고 밝기 순서로 구분 */
   --ind-ma5: #e67700;
   --ind-ma20: #2b8a3e;
@@ -150,13 +152,32 @@
   --head-row-h: 24px; /* 머리 숫자 칸 줄 높이 */
   --head-group-min: 140px; /* 머리 숫자 묶음 최소 폭 */
   --panel-row-h: 36px; /* 패널 일별 시세 줄 */
-  --panel-col-date: 72px;
+  --panel-col-date: 96px; /* S11c: 오늘 줄 "장 중" 자리 */
   --panel-col-close: 80px;
   --panel-col-vol: 64px;
   --spark-h: 32px; /* 시장 칸 작은 추이 (데스크톱) */
   --spark-h-sm: 28px; /* 767px 이하 */
   --market-line-h: 40px; /* 홈 시장 줄 자리 (응답 기다리는 동안, 데스크톱) */
   --market-line-h-sm: 58px; /* 767px 이하 */
+  /* S11 토스 연결 */
+  --badge-h: 22px; /* 유형·경고 배지 */
+  --badge-px: 6px;
+  --badge-gap: 6px; /* 배지 사이, 배지와 기간 사이, 종목 정보 라벨과 값 사이 */
+  --head-left-max: 480px; /* 넓은 머리 왼쪽 블록: 배지가 넘치면 이름 아래 줄로 */
+  --name-en-max: 240px; /* 상세 머리 영문 이름 최대 폭 */
+  --search-en-max: 96px; /* 검색 결과 영문 이름 최대 폭 */
+  --inv-label-w: 48px; /* 투자자별 매매 막대 블록: 라벨 */
+  --inv-value-w: 88px; /* 값 */
+  --inv-bar-w: 192px; /* 막대 영역 (가운데 축 기준 양쪽 96) */
+  --inv-bar-w-sm: 160px;
+  --inv-bar-h: 8px;
+  --inv-col-date: 84px; /* 투자자별 매매 표 열 */
+  --inv-col-num: 72px;
+  --inv-col-rate: 52px;
+  --inv-col-date-sm: 76px;
+  --inv-col-num-sm: 64px;
+  --panel-body-max: 288px; /* 패널 표 몸통 최대 높이(8줄) */
+  --market-line-h-sm-live: 76px; /* 홈 시장 줄 375: 상태 줄 포함 */
   --bp-md: 768px; /* 참고용. 미디어쿼리는 CSS 변수를 못 써서 768px / 767px 를 직접 쓴다. */
 
   /* 전환 */

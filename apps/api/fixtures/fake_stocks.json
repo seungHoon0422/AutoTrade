@@ -1,23 +1,24 @@
 {
-  "_note": "가짜 종목 목록과 표시용 시세 (D74·D88). 실제 값 아님. 종가 i = base + step * |((i + phase) mod 40) - 20|, 시가 = 전날 종가(첫날 자기 종가), 고가·저가 = max·min(시, 종) ± step, 거래량 = volume * (1 + ((i + phase) mod 5)), end에서 거꾸로 평일 1,320개. shares = 상장주식수(국내만, 247540 없음)",
+  "_note": "가짜 종목 목록과 표시용 시세 (D74·D88). 실제 값 아님. 종가 i = base + step * |((i + phase) mod 40) - 20|, 시가 = 전날 종가(첫날 자기 종가), 고가·저가 = max·min(시, 종) ± step, 거래량 = volume * (1 + ((i + phase) mod 5)), end에서 거꾸로 평일 1,320개. shares = 발행주식수(247540 없음). S11 가짜 추가: name_en(영문 이름), kind(etf·reit, 없으면 stock), leverage(배수), listed_on(상장일), notices(거래소 지정 사항), suspended(거래정지). 미국 이름은 한글(S11f)",
   "end": "2026-12-04",
   "stocks": [
     {"market": "kr", "exchange": "KOSPI",  "code": "005930", "name": "삼성전자",       "quote": {"base": 50000, "step": 500, "phase": 0, "volume": 1000000}, "shares": 5000000000},
     {"market": "kr", "exchange": "KOSPI",  "code": "005935", "name": "삼성전자우",     "quote": {"base": 40000, "step": 400, "phase": 5, "volume": 1000000}, "shares": 800000000},
     {"market": "kr", "exchange": "KOSPI",  "code": "000660", "name": "SK하이닉스",     "quote": {"base": 90000, "step": 900, "phase": 10, "volume": 1000000}, "shares": 700000000},
-    {"market": "kr", "exchange": "KOSPI",  "code": "035720", "name": "카카오",         "quote": {"base": 30000, "step": 300, "phase": 15, "volume": 1000000}, "shares": 400000000},
-    {"market": "kr", "exchange": "KOSDAQ", "code": "247540", "name": "에코프로비엠",   "quote": {"base": 80000, "step": 800, "phase": 25, "volume": 1000000}},
+    {"market": "kr", "exchange": "KOSPI",  "code": "035720", "name": "카카오",         "quote": {"base": 30000, "step": 300, "phase": 15, "volume": 1000000}, "shares": 400000000, "notices": [{"code": "INVESTMENT_WARNING", "start": "2026-12-01", "end": null}, {"code": "VI_STATIC", "start": "2026-12-04", "end": null}]},
+    {"market": "kr", "exchange": "KOSDAQ", "code": "247540", "name": "에코프로비엠",   "quote": {"base": 80000, "step": 800, "phase": 25, "volume": 1000000}, "suspended": true},
     {"market": "kr", "exchange": "KOSPI",  "code": "035420", "name": "NAVER",          "quote": {"base": 180000, "step": 1800, "phase": 7, "volume": 300000}, "shares": 160000000},
     {"market": "kr", "exchange": "KOSPI",  "code": "051910", "name": "LG화학",         "quote": {"base": 300000, "step": 3000, "phase": 22, "volume": 200000}, "shares": 70000000},
     {"market": "kr", "exchange": "KOSPI",  "code": "068270", "name": "셀트리온",       "quote": {"base": 150000, "step": 1500, "phase": 30, "volume": 400000}, "shares": 210000000},
     {"market": "kr", "exchange": "KOSDAQ", "code": "263750", "name": "펄어비스",       "shares": 64000000},
+    {"market": "kr", "exchange": "KOSPI",  "code": "122630", "name": "가짜레버리지", "kind": "etf", "leverage": 2.0, "listed_on": "2010-02-22", "quote": {"base": 20000, "step": 200, "phase": 4, "volume": 10000000}, "shares": 68650000},
     {"market": "kr", "exchange": "KOSDAQ", "code": "439990", "name": "가짜제1호스팩",  "shares": 10000000},
-    {"market": "us", "exchange": "NASDAQ", "code": "AAPL",  "name": "Apple Inc.",              "quote": {"base": 150, "step": 1.25, "phase": 12, "volume": 10000000}},
-    {"market": "us", "exchange": "NASDAQ", "code": "NVDA",  "name": "NVIDIA Corporation",      "quote": {"base": 40,  "step": 0.5,  "phase": 20, "volume": 10000000}},
-    {"market": "us", "exchange": "NASDAQ", "code": "MSFT",  "name": "Microsoft Corporation",   "quote": {"base": 300, "step": 2.5,  "phase": 35, "volume": 10000000}},
-    {"market": "us", "exchange": "NYSE",   "code": "BRK-B", "name": "Berkshire Hathaway Inc.", "quote": {"base": 350, "step": 3,    "phase": 12, "volume": 10000000}},
-    {"market": "us", "exchange": "NYSE",   "code": "IBM",   "name": "International Business Machines", "quote": {"base": 140, "step": 1, "phase": 8, "volume": 10000000}},
-    {"market": "us", "exchange": "NYSE",   "code": "APLE",  "name": "Apple Hospitality REIT Inc"}
+    {"market": "us", "exchange": "NASDAQ", "code": "AAPL",  "name": "애플", "name_en": "Apple Inc.", "listed_on": "1980-12-12", "shares": 15000000000, "quote": {"base": 150, "step": 1.25, "phase": 12, "volume": 10000000}},
+    {"market": "us", "exchange": "NASDAQ", "code": "NVDA",  "name": "엔비디아", "name_en": "NVIDIA Corporation", "quote": {"base": 40,  "step": 0.5,  "phase": 20, "volume": 10000000}},
+    {"market": "us", "exchange": "NASDAQ", "code": "MSFT",  "name": "마이크로소프트", "name_en": "Microsoft Corporation", "quote": {"base": 300, "step": 2.5,  "phase": 35, "volume": 10000000}},
+    {"market": "us", "exchange": "NYSE",   "code": "BRK-B", "name": "버크셔 해서웨이 B", "name_en": "Berkshire Hathaway Inc.", "quote": {"base": 350, "step": 3,    "phase": 12, "volume": 10000000}},
+    {"market": "us", "exchange": "NYSE",   "code": "IBM",   "name": "IBM", "name_en": "International Business Machines", "quote": {"base": 140, "step": 1, "phase": 8, "volume": 10000000}},
+    {"market": "us", "exchange": "NYSE",   "code": "APLE",  "name": "애플 호스피탈리티 리츠", "name_en": "Apple Hospitality REIT Inc", "kind": "reit"}
   ],
   "_indices_note": "지수 5개·원/달러 (S9b, D88). 같은 공식, 자릿수 2. 미국 지수는 end를 하루 앞당겨 칸마다 날짜가 다름. DJI는 quote 없음(실패 칸), USDKRW는 volume 없음(거래량 null)",
   "indices": [
@@ -28,9 +29,10 @@
     {"code": "DJI",    "end": "2026-12-03"},
     {"code": "USDKRW", "quote": {"base": 1300,  "step": 2.5,  "phase": 6}}
   ],
-  "_board_note": "종목 메인 표 (S10b, D99). 실제 값 아님. 행 = code, last(현재가), base(전날 종가), volume, amount. 서버가 정렬 5개를 계산: 등락률 = (last − base) / base × 100 소수 2자리 half-up. 거래대금·거래량 = 큰 순, 상승률 = 오른 것만 큰 순, 하락률 = 내린 것만 작은 순, 시가총액 = shares × last 큰 순(shares 없으면 뺌). 같으면 코드 오름차순. 거르기: 목록에 없음(069500), 우선주(005935), 스팩(439990), 거래량 0(263750). us 칸 없음 = unavailable 경로",
+  "_board_note": "종목 메인 표 (S10b, D99). 실제 값 아님. 행 = code, last(현재가), base(전날 종가), volume, amount. 서버가 정렬 5개를 계산: 등락률 = (last − base) / base × 100 소수 2자리 half-up. 거래대금·거래량 = 큰 순, 상승률 = 오른 것만 큰 순, 하락률 = 내린 것만 작은 순, 시가총액 = shares × last 큰 순(shares 없으면 뺌). 같으면 코드 오름차순. 거르기: 목록에 없음(069500), 우선주(005935), 스팩(439990), 거래량 0(263750), ETF(122630). as_of_us null = 미국 기준 시각 없음(가짜). us = 미국 표(S11f, 가짜, 금액 USD). 실패 경로(us 칸 없음)는 테스트 전용 픽스처로",
   "board": {
     "as_of": "2026-12-04T15:30:00+09:00",
+    "as_of_us": null,
     "kr": [
       {"code": "005930", "last": 59500,  "base": 59000,  "volume": 5000000, "amount": 297500000000},
       {"code": "000660", "last": 99900,  "base": 100800, "volume": 3000000, "amount": 300000000000},
@@ -43,6 +45,13 @@
       {"code": "035420", "last": 205200, "base": 207000, "volume": 900000,  "amount": 184680000000},
       {"code": "051910", "last": 303000, "base": 300000, "volume": 250000,  "amount": 75750000000},
       {"code": "068270", "last": 163500, "base": 162000, "volume": 900000,  "amount": 147150000000}
+    ],
+    "us": [
+      {"code": "AAPL",  "last": 161.25, "base": 162.5, "volume": 20000000, "amount": 3225000000},
+      {"code": "NVDA",  "last": 40.5,   "base": 41.0,  "volume": 50000000, "amount": 2025000000},
+      {"code": "MSFT",  "last": 335.0,  "base": 332.5, "volume": 50000000, "amount": 16750000000},
+      {"code": "BRK-B", "last": 377,    "base": 380,   "volume": 20000000, "amount": 7540000000},
+      {"code": "IBM",   "last": 153,    "base": 154,   "volume": 30000000, "amount": 4590000000}
     ]
   }
 }

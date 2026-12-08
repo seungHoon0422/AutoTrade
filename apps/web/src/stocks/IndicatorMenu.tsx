@@ -17,15 +17,21 @@ const PRICE_ITEMS: Item[] = [
   { key: "bb", label: TEXT.bollinger, tip: TEXT.tipBollinger },
 ];
 
+/** 1일(분봉)에서 흐린 줄 (S11d): 켜 둔 건 체크 유지, 누를 수 없음 */
+const MINUTE_DIM: Partial<Record<keyof Toggles, string>> = { bb: TEXT.bollinger, rsi: TEXT.rsi, macd: TEXT.macd };
+
 interface IndicatorMenuProps {
   show: Toggles;
+  /** 지금 그리는 것(버튼 숫자) */
+  drawn: Toggles;
+  minute: boolean;
   hasVolume: boolean;
   open: boolean;
   setOpen: (open: boolean) => void;
   onToggle: (key: keyof Toggles) => void;
 }
 
-export default function IndicatorMenu({ show, hasVolume, open, setOpen, onToggle }: IndicatorMenuProps) {
+export default function IndicatorMenu({ show, drawn, minute, hasVolume, open, setOpen, onToggle }: IndicatorMenuProps) {
   const wrapRef = useRef<HTMLSpanElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -34,7 +40,7 @@ export default function IndicatorMenu({ show, hasVolume, open, setOpen, onToggle
     { key: "rsi", label: TEXT.rsi, tip: TEXT.tipRsi },
     { key: "macd", label: TEXT.macd, tip: TEXT.tipMacd },
   ];
-  const n = countOn(show, hasVolume);
+  const n = countOn(drawn, hasVolume);
 
   const items = () => Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>("[role=menuitemcheckbox]") ?? []);
 
@@ -68,15 +74,17 @@ export default function IndicatorMenu({ show, hasVolume, open, setOpen, onToggle
 
   const row = (item: Item) => {
     const color = SWATCH[item.key];
+    const dimName = minute ? MINUTE_DIM[item.key] : undefined;
     return (
-      <Tooltip key={item.key} text={item.tip} side="left">
+      <Tooltip key={item.key} text={dimName ? TEXT.tipFromMonth(dimName) : item.tip} side="left">
         <button
           type="button"
           role="menuitemcheckbox"
           aria-checked={show[item.key]}
+          aria-disabled={dimName ? true : undefined}
           tabIndex={-1}
-          className="ind-menu-row"
-          onClick={() => onToggle(item.key)}
+          className={dimName ? "ind-menu-row is-dim" : "ind-menu-row"}
+          onClick={() => !dimName && onToggle(item.key)}
         >
           <span className="ind-menu-check" aria-hidden="true" />
           <span className="ind-menu-swatch" style={color ? { background: color } : undefined} aria-hidden="true" />

@@ -1,6 +1,6 @@
 /** 종목 화면과 지수 화면이 같이 쓰는 상태 (S9a·S9b): 주소(range·interval·type), 불러오기 순서, 지표 켜기, 일별 표 펼침.
  * 화면 하나 = 읽기 API 하나 (D19). 기간·봉을 바꾸면 같은 API를 다시 부르고, 늦게 온 앞 응답은 버린다. */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import type { ChartInterval, ChartRange, ClosePoint, DayQuote, DayRow, Experience, PricePoint, StockChart } from "../api";
 import { allowed, DEFAULT_INTERVAL, DEFAULT_RANGE, INTERVALS, RANGES, TYPES, type ChartType } from "./stockText";
@@ -123,6 +123,9 @@ export function useQuoteScreen<T extends QuoteData, B>({ key, enabled, load, fai
     setAttempt((n) => n + 1);
   }
 
+  /** 같은 옵션으로 조용히 다시 받기(1일 차트 장중 갱신). 화면은 새 응답까지 그대로 */
+  const refresh = useCallback(() => setAttempt((n) => n + 1), []);
+
   /** 버튼은 그 값만 바꿔 replace. 주소에 없던 값을 새로 쓰지 않는다 */
   function setParam(name: string, value: string, also?: [string, string]) {
     const p = new URLSearchParams(params);
@@ -141,6 +144,7 @@ export function useQuoteScreen<T extends QuoteData, B>({ key, enabled, load, fai
     chartError,
     retrying,
     retry,
+    refresh,
     range,
     interval,
     type,

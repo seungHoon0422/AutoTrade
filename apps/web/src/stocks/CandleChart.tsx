@@ -24,6 +24,7 @@ import type { Candle } from "../api";
 import { MOBILE, useMedia, WIDE } from "../components/useMedia";
 import { formatCount, formatNum } from "../format";
 import type { Series } from "./indicators";
+import { minuteTime } from "./liveMath";
 import type { ChartType } from "./stockText";
 import type { Toggles } from "./toggles";
 
@@ -85,7 +86,7 @@ interface CandleChartProps {
 
 const THIN = 1.5 as LineWidth; // 지표 선 1.5px (타입은 정수만 적혀 있지만 그리기는 실수 폭을 받는다)
 
-/** 시간 축 글자: 연 "2026년", 월 "3월", 일 "17일" */
+/** 시간 축 글자: 연 "2026년", 월 "3월", 일 "17일", 분봉 "HH:MM"(한국 시각, minuteTime이 9시간 민 값을 UTC로 읽음) */
 function tick(time: Time, type: TickMarkType): string {
   let y: number;
   let m: number;
@@ -94,10 +95,19 @@ function tick(time: Time, type: TickMarkType): string {
   else if (typeof time === "number") {
     const t = new Date(time * 1000);
     [y, m, d] = [t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate()];
+    if (type === TickMarkType.Time || type === TickMarkType.TimeWithSeconds) {
+      const p2 = (n: number) => String(n).padStart(2, "0");
+      return `${p2(t.getUTCHours())}:${p2(t.getUTCMinutes())}`;
+    }
   } else ({ year: y, month: m, day: d } = time);
   if (type === TickMarkType.Year) return `${y}년`;
   if (type === TickMarkType.Month) return `${m}월`;
   return `${d}일`;
+}
+
+/** 봉 날짜 자리 → 차트 시간: 일·주·월봉은 "YYYY-MM-DD" 그대로, 분봉(ISO 시각)은 초 */
+function toTime(day: string): Time {
+  return (day.length > 10 ? minuteTime(day) : day) as Time;
 }
 
 export default function CandleChart(props: CandleChartProps) {
@@ -168,6 +178,7 @@ export default function CandleChart(props: CandleChartProps) {
         rightOffset: 0,
         minBarSpacing: 0.001,
         lockVisibleTimeRangeOnResize: true,
+        timeVisible: bars[0][0].length > 10, // 분봉: 눈금을 시각으로
         tickMarkFormatter: tick,
       },
       crosshair: {
@@ -184,7 +195,7 @@ export default function CandleChart(props: CandleChartProps) {
     const base = { lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false };
     // 차트에는 기간 봉만 넣는다(지표는 앞 봉까지 써서 계산된 값을 그 자리부터 그림). 그래야 양 끝 축 글자가 안 잘림
     const shown = bars.slice(from);
-    const time = (i: number) => bars[i][0] as Time;
+    const time = (i: number) => toTime(bars[i][0]);
     const points = (s: Series) =>
       s.flatMap((v, i) => (v === null || i < from ? [] : [{ time: time(i), value: v }]));
 
@@ -194,7 +205,7 @@ export default function CandleChart(props: CandleChartProps) {
       const s = chart.addSeries(CandlestickSeries, { priceFormat: priceFmt, priceLineVisible: false, lastValueVisible: true });
       s.setData(shown.map((b) => {
         const color = colorOf(b);
-        return { time: b[0] as Time, open: b[1], high: b[2], low: b[3], close: b[4], color, wickColor: color, borderColor: color };
+        return { time: toTime(b[0]), open: b[1], high: b[2], low: b[3], close: b[4], color, wickColor: color, borderColor: color };
       }));
       main = s;
     } else {
@@ -219,7 +230,7 @@ export default function CandleChart(props: CandleChartProps) {
           };
         },
       });
-      s.setData(shown.map((b) => ({ time: b[0] as Time, value: b[4] })));
+      s.setData(shown.map((b) => ({ time: toTime(b[0]), value: b[4] })));
       if (!compact) {
         s.createPriceLine({ price: baseline, color: c.line, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: false, title: "" });
       }
@@ -244,7 +255,7 @@ export default function CandleChart(props: CandleChartProps) {
         { priceFormat: { type: "custom", formatter: (v: number) => formatCount(v), minMove: 1 }, priceLineVisible: false, lastValueVisible: false },
         pane,
       );
-      s.setData(shown.map((b) => (b[5] === null ? { time: b[0] as Time } : { time: b[0] as Time, value: b[5], color: colorOf(b) })));
+      s.setData(shown.map((b) => (b[5] === null ? { time: toTime(b[0]) } : { time: toTime(b[0]), value: b[5], color: colorOf(b) })));
     }
     if (show.rsi) {
       pane += 1;

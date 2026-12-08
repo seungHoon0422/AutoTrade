@@ -22,7 +22,8 @@ KST = ZoneInfo("Asia/Seoul")
 ET = ZoneInfo("America/New_York")
 TZ = {"kr": KST, "kr_index": KST, "us": ET}
 PAGE = 200
-MAX_PAGES = 12  # 5년 + 200일 ≈ 8페이지
+MAX_PAGES = 12  # 5년 + 200일 ≈ 8페이지, 미국 1분봉 하루 ≈ 8페이지
+US_DAY_SHIFT = timedelta(hours=4)
 
 SEGMENTS: dict[str, tuple[str, ...]] = {"kr": ("KOSPI", "KOSDAQ"), "us": ("NYSE", "NASDAQ", "AMEX")}
 KIND = {"STOCK": "stock", "FOREIGN_STOCK": "stock", "DEPOSITARY_RECEIPT": "dr", "INFRASTRUCTURE_FUND": "fund",
@@ -60,6 +61,17 @@ def _chunks(items: list[str], n: int = c.BATCH) -> Iterable[list[str]]:
 
 def _now_utc() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _amount_currency(rows: list[RankingRow], currency: str | None) -> str | None:
+    """거래대금 통화 판정: 토스 미국 순위는 currency=USD인데 tradingAmount가 원화 환산으로 온다(2026-12-08 실호출,
+    NVDA 거래대금 ÷ (가격 × 거래량) ≈ 1,300). 가운데 값 비율이 100을 넘으면 원화로 본다."""
+    if currency != "USD":
+        return currency
+    ratios = sorted(r.amount / (r.last * r.volume) for r in rows if r.amount and r.volume and r.last > 0)
+    if not ratios:
+        return currency
+    return "KRW" if ratios[len(ratios) // 2] > 100 else currency
 
 
 class TossFeeds:
@@ -177,16 +189,34 @@ class TossFeeds:
         bars = {t.astimezone(tz).date(): r for t, r in rows}
         return [self._bar(r, d) for d, r in sorted(bars.items()) if d >= since]
 
-    def minutes(self, ref: Ref, day: date) -> list[Ohlcv]:
+    @staticmethod
+    def business_day(scope: str, end: datetime) -> date:
+        """분봉(봉 끝 시각)이 속한 영업일. 미국 영업일 = 데이마켓(전날 20:00 ET)부터 애프터마켓(20:00 ET)까지
+        (토스 장 운영 US: dayMarket 10:00 KST = 20:00 ET 전날, 2026-12-08 실호출) → 봉 시작 + 4시간의 ET 날짜."""
+        start = end - timedelta(minutes=1)
+        if scope == "us":
+            start += US_DAY_SHIFT
+        return start.astimezone(TZ[scope]).date()
+
+    def minutes(self, ref: Ref, day: date, after: datetime | None = None) -> list[Ohlcv]:
+        """그 영업일 1분봉(오름차순, t = 봉 끝). after가 있으면 그 시각 뒤 봉만(장중 이어 받기: 최신 페이지만)."""
         tz = TZ.get(ref.scope)
         if tz is None:
             raise Unsupported(ref.scope)
-        shift = timedelta(minutes=1) if ref.scope == "kr_index" else timedelta(0)  # 지표는 봉 시작 → 끝
+        # 시각은 받은 그대로(D118): 종목·지표 모두 timestamp = 화면 시각. 지표 문서는 "봉 시작"이지만 실제 응답이
+        # 09:01~15:30(390개)이라 1분을 더하면 09:02~15:31로 밀린다
         before = None
-        if day < self.now().astimezone(tz).date():
-            before = datetime.combine(day, time(23, 59), tz).isoformat()
-        rows = self._pages(ref, "1m", PAGE, before, lambda t: t.astimezone(tz).date() < day)
-        bars = {t + shift: r for t, r in rows if (t + shift - timedelta(minutes=1)).astimezone(tz).date() == day}
+        if day < self.business_day(ref.scope, self.now() + timedelta(minutes=1)):
+            end = datetime.combine(day + timedelta(days=1), time(0, 0), tz)
+            if ref.scope == "us":
+                end -= US_DAY_SHIFT
+            before = (end + timedelta(minutes=1)).isoformat()
+
+        def done(t: datetime) -> bool:
+            return self.business_day(ref.scope, t) < day or (after is not None and t <= after)
+
+        rows = self._pages(ref, "1m", PAGE, before, done)
+        bars = {t: r for t, r in rows if self.business_day(ref.scope, t) == day and (after is None or t > after)}
         return [self._bar(r, t) for t, r in sorted(bars.items())]
 
     # ---- RankingFeed ------------------------------------------------------------------
@@ -207,7 +237,7 @@ class TossFeeds:
                                    last=last, base=dec(price.get("basePrice")), change=dec(price.get("changeRate")),
                                    volume=to_int(r.get("tradingVolume")), amount=dec(r.get("tradingAmount"))))
         rows.sort(key=lambda x: x.rank)
-        return Ranking(aware(inner.get("rankedAt")), currency, rows)  # type: ignore[arg-type]
+        return Ranking(aware(inner.get("rankedAt")), currency, rows, _amount_currency(rows, currency))  # type: ignore[arg-type]
 
     # ---- InvestorFlowFeed -------------------------------------------------------------
     def investor_flow(self, ref: Ref, count: int) -> list[FlowDay]:
@@ -248,17 +278,25 @@ class TossFeeds:
         if not isinstance(today, dict) or day_of(today.get("date")) is None:
             raise Unavailable("shape: today")
         windows: list[tuple[datetime, datetime, str]] = []
-        today_open = False
+        today_windows: list[tuple[datetime, datetime, str]] = []
         for which in ("previousBusinessDay", "today", "nextBusinessDay"):
             got = self._windows(market, inner.get(which))
             windows += got
-            today_open = today_open or (which == "today" and bool(got))
+            if which == "today":
+                today_windows = got
         now_utc = now.astimezone(timezone.utc)
         phase = next((p for start, end, p in windows if start <= now_utc < end), None)
         if phase is None:
-            phase = "closed" if today_open else "holiday"
+            if not today_windows:
+                phase = "holiday"
+            elif now_utc < min(start for start, _, _ in today_windows):
+                phase = "before"
+            else:
+                phase = "closed"
         edges = sorted(t for start, end, _ in windows for t in (start, end) if t > now_utc)
-        return Session(market, day_of(today["date"]), phase, edges[0] if edges else None)  # type: ignore[arg-type]
+        prev = inner.get("previousBusinessDay")
+        return Session(market, day_of(today["date"]), phase, edges[0] if edges else None,  # type: ignore[arg-type]
+                       day_of(prev.get("date")) if isinstance(prev, dict) else None)
 
     @staticmethod
     def _windows(market: str, day: Any) -> list[tuple[datetime, datetime, str]]:

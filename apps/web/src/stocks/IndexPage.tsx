@@ -1,5 +1,9 @@
+import { useCallback, useMemo } from "react";
 import { useParams } from "react-router-dom";
-import { getMarketIndex, IndexPricesError, type IndexBasics, type IndexView } from "../api";
+import { getMarketIndex, getMarketLive, IndexPricesError, type IndexBasics, type IndexView } from "../api";
+import { liveOf, mergeLive, nextDelay } from "./liveMath";
+import MarketState from "./MarketState";
+import { useMinuteRefresh, usePoll } from "./usePoll";
 import ErrorLine from "../components/ErrorLine";
 import Page from "../components/Page";
 import { useMedia, WIDE } from "../components/useMedia";
@@ -13,6 +17,9 @@ import { useQuoteScreen, type Failure } from "./useQuoteScreen";
 import "../agent/agent.css"; // .agent-big, .agent-muted
 import "../simulation/simulation.css"; // .sim-up, .sim-down, .sim-sr, .sim-nowrap
 import "./stocks.css";
+
+const INDEX_MS = 30_000;
+const FX_MS = 60_000;
 
 function indexFailure(e: unknown): Failure<IndexBasics> {
   if (e instanceof IndexPricesError) return { kind: "pricesError", basics: e.index };
@@ -31,6 +38,17 @@ export default function IndexPage() {
     fail: indexFailure,
   });
 
+  // 지금 값(S11e): 지수 30초, 환율 60초(장 상태 없음). 미국 지수는 안 줘요 → 지난 종가 그대로
+  const live = usePoll(
+    code ? `index/${code}` : null,
+    useCallback(async () => (await getMarketLive([code]))[code] ?? null, [code]),
+    (p, now) => nextDelay(p, now, p?.data?.session ? INDEX_MS : FX_MS),
+  );
+  const nowLive = liveOf(live);
+  const raw = q.current?.kind === "ready" ? q.current.data : null;
+  const merged = useMemo(() => (raw ? mergeLive(raw, nowLive) : null), [raw, nowLive]);
+  useMinuteRefresh(q.range, nowLive, q.refresh);
+
   const lead = (
     <div className="stocks-col stock-lead">
       <StockSearch />
@@ -40,7 +58,8 @@ export default function IndexPage() {
   const early = earlyState(current, q, lead, TEXT.indexNotFound, TEXT.title);
   if (early !== undefined) return early;
 
-  const ready = current?.kind === "ready" ? current.data : null;
+  const ready = current?.kind === "ready" ? merged : null;
+  const line4 = nowLive ? <MarketState session={nowLive.session} at={nowLive.at} stale={live?.stale || live?.state === "unavailable"} /> : undefined;
   const basics: IndexBasics | null = ready ?? (current?.kind === "pricesError" ? current.basics : null);
   if (!basics) return null;
   const headWide = wide && ready !== null;
@@ -50,7 +69,7 @@ export default function IndexPage() {
       focusKey={`index/${code}`}
       lead={lead}
       headingSize={headWide ? "small" : "default"}
-      renderHeading={(h1) => (headWide ? <StockHead h1={h1} data={ready} money={indexMoney(ready.unit, ready.decimals)} /> : h1)}
+      renderHeading={(h1) => (headWide ? <StockHead h1={h1} data={ready} money={indexMoney(ready.unit, ready.decimals)} line4={line4} /> : h1)}
     >
       <div className={headWide ? "stocks-col stocks-col--wide" : "stocks-col"}>
         {!ready ? (
@@ -62,7 +81,7 @@ export default function IndexPage() {
             retrying={q.retrying}
           />
         ) : (
-          <QuoteBody data={ready} money={indexMoney(ready.unit, ready.decimals)} q={q} wide={wide} />
+          <QuoteBody data={ready} money={indexMoney(ready.unit, ready.decimals)} q={q} wide={wide} line4={line4} />
         )}
       </div>
     </Page>

@@ -20,8 +20,10 @@ SCOPES: tuple[str, ...] = ("kr", "us", "kr_index", "us_index", "fx")
 Currency = Optional[Literal["KRW", "USD"]]  # 지수·금리 = None
 RankKind = Literal["amount", "volume", "gainers", "losers"]
 RANK_KINDS: tuple[str, ...] = ("amount", "volume", "gainers", "losers")
-# 장 상태: pre(장 전·프리마켓) regular(장 중) after(애프터) day(미국 데이마켓) closed(장 마감) holiday(휴장)
-PHASES: tuple[str, ...] = ("pre", "regular", "after", "day", "closed", "holiday")
+# 장 상태: before(오늘 첫 세션 전) pre(프리마켓·장전 시간외) regular(정규장) after(애프터) day(미국 데이마켓)
+# closed(오늘 세션 끝남) holiday(오늘 세션 없음). 열려 있음 = OPEN_PHASES
+PHASES: tuple[str, ...] = ("before", "pre", "regular", "after", "day", "closed", "holiday")
+OPEN_PHASES: frozenset[str] = frozenset({"pre", "regular", "after", "day"})
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,7 @@ class StockBrief:
     common: bool
     segment: str
     shares: int | None = None
+    name_en: str | None = None
 
 
 @dataclass(frozen=True)
@@ -93,6 +96,7 @@ class Ranking:
     as_of: datetime | None
     currency: Currency
     rows: list[RankingRow]
+    amount_currency: Currency = None  # 거래대금 통화. 토스 미국 순위는 가격 USD, 거래대금 원화 환산(2026-12-08 확인)
 
 
 @dataclass(frozen=True)
@@ -111,9 +115,10 @@ class FlowDay:
 @dataclass(frozen=True)
 class Session:
     market: Market
-    day: date
+    day: date  # 그 시장의 "오늘" 영업일 (토스 장 운영 today.date, 미국은 미국 날짜)
     phase: str
     next_change: datetime | None
+    prev_day: date | None = None  # 전 영업일
 
 
 @dataclass(frozen=True)
@@ -158,7 +163,7 @@ class DailyFeed(Protocol):
 
 
 class MinuteFeed(Protocol):
-    def minutes(self, ref: Ref, day: date) -> list[Ohlcv]: ...
+    def minutes(self, ref: Ref, day: date, after: datetime | None = None) -> list[Ohlcv]: ...  # after 뒤 봉만
 
 
 class RankingFeed(Protocol):

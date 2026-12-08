@@ -2,13 +2,16 @@
 
 - 출처: 경로표의 RankingFeed(지금 토스, D94). 시가총액 탭은 순위가 없어 계산(D95): 같은 출처의 현재가·종목 정보·일봉.
   이름·거래소는 목록(D67), 국내 상장주식수는 D84.
-- 거르기(D94): ① 목록에 없는 코드(ETF·ETN·KONEX 등) ② 국내 우선주(코드 6번째 글자 ≠ 0) ③ 국내 이름에 "스팩" ④ 거래량 0
+- 거르기(D94): ① 목록에 없는 코드(KONEX 등)와 목록 종류가 ETF·ETN(토스 목록은 ETF도 담음, S11f) ② 국내 우선주(코드 6번째 글자 ≠ 0)
+  ③ 국내 이름에 "스팩" ④ 거래량 0
   → 앞 20행, 순위 다시 1~20. 우리가 고르는 기준(유의 종목 빼기 등)은 만들지 않는다(D93).
 - 캐시(D98): 메모리만, 키 (출처, 키 주인, market, sort), 30초, 같은 키 동시 요청은 한 번. 실패하면 직전 값 + stale, 없으면 unavailable.
   키가 없으면 not_connected(외부 호출 0). 시세 원본을 파일에 쌓지 않는다(D92 본인용). 시가총액 후보 목록만 하루 1번 파일.
 - 가짜 모드(D99): 가짜 공급자가 fixtures/fake_stocks.json "board"에서 순위를 계산 → 같은 조립 코드를 탄다.
   정렬: 값 큰 순(하락률은 작은 순), 같으면 코드 오름차순. 상승률 탭은 오른 종목만, 하락률 탭은 내린 종목만.
   가짜 모드는 후보 목록도 파일에 안 쓴다(메모리).
+- 미국 탭(S11f): 같은 순위 기능 marketCountry=US. 거래대금 통화는 공급자가 판정(amount_currency, 토스는 원화 환산).
+  장 상태(session)를 같이 낸다(표 위 기준 시각 옆).
 - 상장주식수로 줄 세우는 곳은 cap_order() 한 함수뿐(D100). 표시용이라 판단에 안 들어간다(D72·D90). 읽기만.
 """
 from __future__ import annotations
@@ -73,9 +76,12 @@ def _lock(key: Key) -> threading.Lock:
 
 # ---- 거르기·정렬 (순수) -----------------------------------------------------------
 
-def keep(market: str, listed: Listed | None, volume: int | float | Decimal | None) -> bool:
+SKIP_KINDS = ("etf", "etn")
+
+
+def keep(market: str, listed: Listed | None, volume: int | float | Decimal | None, kind: str | None = None) -> bool:
     """D94 거르기 4개."""
-    if listed is None:  # ① 목록에 없음
+    if listed is None or kind in SKIP_KINDS:  # ① 목록에 없음, ETF·ETN
         return False
     if market == "kr" and listed["code"][5] != "0":  # ② 국내 우선주
         return False
@@ -90,8 +96,9 @@ def cap_order(items: Iterable[tuple[str, Any, Any]]) -> list[tuple[str, Any, Any
 
 
 def _row(market: str, listed: Listed, price: Decimal, change_pct: Decimal | None, volume: int | None,
-         amount: Decimal | None, shares: int | float | None) -> dict[str, Any]:
+         amount: Decimal | None, shares: int | float | None, amount_currency: str | None = None) -> dict[str, Any]:
     dec = stocks.DECIMALS[market]
+    amount_krw = (amount_currency or stocks.CURRENCY[market]) == "KRW"
     p = chart.round_price(dec, price)
     return {
         "rank": 0,
@@ -101,7 +108,7 @@ def _row(market: str, listed: Listed, price: Decimal, change_pct: Decimal | None
         "price": p,
         "change_pct": None if change_pct is None else chart.round_price(2, change_pct),
         "volume": None if volume is None else int(volume),
-        "amount": None if amount is None else (int(amount) if market == "kr" else chart.round_price(2, amount)),
+        "amount": None if amount is None else (int(amount) if amount_krw else chart.round_price(2, amount)),
         "market_cap": None if shares is None else int(shares * p),
     }
 
@@ -115,7 +122,8 @@ def _top(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _shell(state: str, market: str, sort: str) -> dict[str, Any]:
     return {"state": state, "market": market, "sort": sort, "as_of": None, "stale": False,
-            "currency": stocks.CURRENCY[market], "decimals": stocks.DECIMALS[market], "rows": []}
+            "currency": stocks.CURRENCY[market], "amount_currency": stocks.CURRENCY[market],
+            "decimals": stocks.DECIMALS[market], "session": None, "rows": []}
 
 
 def _pct(last: Decimal, base: Decimal | None, rate: Decimal | None) -> Decimal | None:
@@ -146,14 +154,16 @@ def _ranked(registry: Registry, src: str, feed: RankingFeed, listing: ListingSou
     result = feed.ranking(market, sort)  # type: ignore[arg-type]
     by_code = {r["code"]: r for r in listing.rows(market)}  # type: ignore[arg-type]
     shares_of = _shares_map(registry, src, listing, market)
+    amount_currency = result.amount_currency or result.currency or stocks.CURRENCY[market]
     rows = []
     for it in sorted(result.rows, key=lambda i: i.rank):
         listed = by_code.get(it.ref.code)
-        if not keep(market, listed, it.volume):
+        if not keep(market, listed, it.volume, listing.kind_of(market, it.ref.code)):  # type: ignore[arg-type]
             continue
         rows.append(_row(market, listed, it.last, _pct(it.last, it.base, it.change), it.volume, it.amount,  # type: ignore[arg-type]
-                         shares_of(listed["code"])))  # type: ignore[index]
-    return {**_shell("ok", market, sort), "as_of": _as_of(result.as_of, market), "rows": _top(rows)}
+                         shares_of(listed["code"]), amount_currency))  # type: ignore[index]
+    return {**_shell("ok", market, sort), "as_of": _as_of(result.as_of, market), "amount_currency": amount_currency,
+            "rows": _top(rows)}
 
 
 # ---- 시가총액 탭 (계산, D95) ----------------------------------------------------------
@@ -181,7 +191,7 @@ def _master(registry: Registry, src: str, listing: ListingSource, market: str) -
     cached = _read_master(registry, src, market)
     if cached and cached.get("date") == today:
         return cached
-    rows = [r for r in listing.rows(market) if keep(market, r, None)]  # type: ignore[arg-type]
+    rows = [r for r in listing.rows(market) if keep(market, r, None, listing.kind_of(market, r["code"]))]  # type: ignore[arg-type]
     codes = [r["code"] for r in rows]
     shares: dict[str, int] = {}
     if market == "kr":
@@ -221,9 +231,11 @@ def _cap(registry: Registry, src: str, listing: ListingSource, market: str) -> d
             if q.at:
                 stamps.append(q.at)
     amounts = {}
+    amount_currency = stocks.CURRENCY[market]
     entry = _CACHE.get((src, registry.owner(src), market, "amount"))
     if entry:
         amounts = {r["code"]: r["amount"] for r in entry.data["rows"]}
+        amount_currency = entry.data.get("amount_currency") or amount_currency
     daily = registry.of(src, DailyFeed, market)
     since = _today(registry, market) - timedelta(days=CAP_DAYS)
     rows = []
@@ -231,7 +243,7 @@ def _cap(registry: Registry, src: str, listing: ListingSource, market: str) -> d
         if len(rows) == ROWS:
             break
         listed = by_code.get(code)
-        if not keep(market, listed, None):
+        if not keep(market, listed, None, listing.kind_of(market, code)):  # type: ignore[arg-type]
             continue
         try:
             bars = daily.daily(Ref(market, code), since)  # type: ignore[arg-type]
@@ -244,9 +256,9 @@ def _cap(registry: Registry, src: str, listing: ListingSource, market: str) -> d
             continue
         amount = amounts.get(code)
         rows.append(_row(market, listed, last, _pct(last, prev, None), volume,  # type: ignore[arg-type]
-                         None if amount is None else Decimal(str(amount)), sh))
+                         None if amount is None else Decimal(str(amount)), sh, amount_currency))
     return {**_shell("ok", market, sort="cap"), "as_of": _as_of(max(stamps) if stamps else None, market),
-            "rows": _top(rows)}
+            "amount_currency": amount_currency, "rows": _top(rows)}
 
 
 # ---- 화면 하나 -------------------------------------------------------------------
@@ -262,7 +274,7 @@ def view(listing: ListingSource, registry: Registry, market: Market, sort: str) 
     with _lock(key):
         entry = _CACHE.get(key)
         if entry and _now() - entry.at < TTL_S:
-            return entry.data
+            return {**entry.data, "session": stocks.session_json(registry, src, market)}
         try:
             if sort == "cap":
                 data = _cap(registry, src, listing, market)
@@ -271,10 +283,10 @@ def view(listing: ListingSource, registry: Registry, market: Market, sort: str) 
         except Exception as e:  # ProviderError·목록 없음 등 → 직전 값 또는 unavailable
             log.info("board unavailable %s/%s: %s", market, sort, e)
             if entry:
-                return {**entry.data, "stale": True}
+                return {**entry.data, "stale": True, "session": stocks.session_json(registry, src, market)}
             return _shell("unavailable", market, sort)
         _CACHE[key] = _Entry(_now(), data)
-        return data
+        return {**data, "session": stocks.session_json(registry, src, market)}
 
 
 def _cached_rows(market: str) -> list[tuple[dict[str, Any], dict[str, Any]]]:

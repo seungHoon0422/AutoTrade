@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
-from .base import DailyFeed, Ohlcv, ProviderError, Ref, Unavailable, dec, to_int
+from .base import DailyFeed, Ohlcv, ProviderError, RateLimited, Ref, Unavailable, dec, to_int
 from .config import DATA_DIR
 
 DEFAULT_QUOTE_DIR = DATA_DIR / "quotes"
@@ -38,6 +38,15 @@ CLOSE: dict[str, tuple[Any, int, int]] = {
     "fx": (timezone.utc, 0, 0),  # 환율 봉은 00:00 UTC부터 진행 중 값 → UTC 오늘 봉은 늘 버림
 }
 ALWAYS_DROP_TODAY = {"fx"}
+# 공급자별 마감 기준 (D113 보완, S11c): 토스 국내 일봉은 NXT 애프터마켓(20:00 KST)까지, 미국은 애프터마켓(≈20:00 ET)까지 움직인다
+CLOSE_BY_SOURCE: dict[tuple[str, str], tuple[Any, int, int]] = {
+    ("toss", "kr"): (ZoneInfo("Asia/Seoul"), 20, 0),
+    ("toss", "us"): (ZoneInfo("America/New_York"), 20, 0),
+}
+
+
+def close_of(source: str, scope: str) -> tuple[Any, int, int]:
+    return CLOSE_BY_SOURCE.get((source, scope), CLOSE[scope])
 
 _POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="quotes")
 
@@ -58,9 +67,9 @@ def display_since(scope: str, now: datetime) -> date:
     return _years_before(local_today(scope, now), QUOTE_YEARS) - timedelta(days=QUOTE_EXTRA_DAYS)
 
 
-def last_cutoff(scope: str, now: datetime) -> datetime:
+def last_cutoff(scope: str, now: datetime, source: str = "") -> datetime:
     """가장 최근 마감 기준 시각 (UTC aware)."""
-    tz, hour, minute = CLOSE[scope]
+    tz, hour, minute = close_of(source, scope)
     local = now.astimezone(tz)
     cutoff = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
     if local < cutoff:
@@ -84,7 +93,8 @@ class DailyFileCache:
         self.timeout_s = timeout_s
         self._locks: dict[tuple[str, str, str], threading.Lock] = {}
         self._guard = threading.Lock()
-        self._failed_at: dict[tuple[str, str, str], float] = {}
+        # 실패 뒤 다시 부르지 않는 끝 시각(monotonic). 일시 429는 Retry-After만큼만 (60초 아님)
+        self._failed_until: dict[tuple[str, str, str], float] = {}
 
     def path(self, source: str, ref: Ref) -> Path:
         return self.cache_dir / source / ref.scope / f"{ref.code}.json"
@@ -118,26 +128,27 @@ class DailyFileCache:
         with self._lock(key):
             cached = self._read(path)
             now = self.now()
-            if cached is not None and cached[0] >= last_cutoff(ref.scope, now):
+            if cached is not None and cached[0] >= last_cutoff(ref.scope, now, source):
                 return cached[1]
-            failed = self._failed_at.get(key)
-            if failed is not None and time.monotonic() - failed < QUOTE_RETRY_S:
+            until = self._failed_until.get(key)
+            if until is not None and time.monotonic() < until:
                 if cached is not None:
                     return cached[1]
                 raise Unavailable(f"{ref.code}: recent failure")
             try:
-                bars = self._fetch(feed, ref, now)
-            except ProviderError:
-                self._failed_at[key] = time.monotonic()
+                bars = self._fetch(feed, ref, now, source)
+            except ProviderError as e:
+                hold = min(e.retry_after, QUOTE_RETRY_S) if isinstance(e, RateLimited) else QUOTE_RETRY_S
+                self._failed_until[key] = time.monotonic() + hold
                 if cached is not None:
                     return cached[1]
                 raise
-            self._failed_at.pop(key, None)
+            self._failed_until.pop(key, None)
             self._write(path, source, ref, now, bars)
             return bars
 
-    def _fetch(self, feed: DailyFeed, ref: Ref, now: datetime) -> list[Ohlcv]:
-        tz, hour, minute = CLOSE[ref.scope]
+    def _fetch(self, feed: DailyFeed, ref: Ref, now: datetime, source: str = "") -> list[Ohlcv]:
+        tz, hour, minute = close_of(source, ref.scope)
         local = now.astimezone(tz)
         today = local.date()
         future = _POOL.submit(feed.daily, ref, display_since(ref.scope, now))
@@ -149,8 +160,8 @@ class DailyFileCache:
             future.cancel()
             raise Unavailable(f"{ref.code}: {type(e).__name__}") from None
         before_close = ref.scope in ALWAYS_DROP_TODAY or (local.hour, local.minute) < (hour, minute)
-        if before_close:  # 장중 값이 "종가"로 보이지 않게
-            bars = [b for b in bars if b.t != today]
+        # 장중 값이 "종가"로 보이지 않게. 현지 오늘보다 뒤 날짜 봉(미국 데이마켓의 다음 영업일 봉)도 진행 중이라 버린다
+        bars = [b for b in bars if b.t < today or (b.t == today and not before_close)]  # type: ignore[operator]
         if not bars:
             raise Unavailable(f"{ref.code}: empty")
         if any(b.close <= 0 for b in bars):

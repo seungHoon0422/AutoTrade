@@ -5,6 +5,7 @@ import type { StockChart } from "../api";
 import { formatAbsPct, formatDate, formatNum, formatSignedPct } from "../format";
 import type { ChartLines } from "./CandleChart";
 import { roundHalfUp, type Series } from "./indicators";
+import { minuteLabel } from "./liveMath";
 import type { Money } from "./money";
 import { rangeLabel, TEXT } from "./stockText";
 import { SWATCH, type Toggles } from "./toggles";
@@ -29,7 +30,8 @@ export default function ChartLegend({ money, decimals, chart, show, lines }: Cha
   const at = chart.bars.length - 1;
   const num = (v: number | null | undefined, d = decimals) => (v === null || v === undefined ? "–" : formatNum(roundHalfUp(v, d), d));
   const tone = chart.change > 0 ? "up" : chart.change < 0 ? "down" : "flat";
-  const firstDay = formatDate(chart.first.date, true);
+  // 1일(분봉): "09:01보다", 직전 거래일이면 "12월 4일 09:01보다"
+  const firstDay = chart.interval === "min" ? minuteLabel(chart.first.date, chart.today !== false) : formatDate(chart.first.date, true);
 
   const chips: { key: string; color: string | null; name: string; value: string }[] = [];
   for (const m of lines.ma) {

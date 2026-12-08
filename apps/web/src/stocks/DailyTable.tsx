@@ -11,9 +11,11 @@ interface DailyTableProps {
   open: boolean;
   onToggle: () => void;
   panel?: boolean;
+  /** 오늘 진행 중인 봉의 날짜: 그 줄 날짜 옆 "장 중" */
+  liveDay?: string | null;
 }
 
-export default function DailyTable({ decimals, days, open, onToggle, panel = false }: DailyTableProps) {
+export default function DailyTable({ decimals, days, open, onToggle, panel = false, liveDay = null }: DailyTableProps) {
   const hasVolume = days.some((d) => d.volume !== null);
   const topYear = days[0]?.date.slice(0, 4);
   const n = (v: number) => formatNum(v, decimals);
@@ -57,7 +59,10 @@ export default function DailyTable({ decimals, days, open, onToggle, panel = fal
                 }
                 return (
                   <tr key={d.date}>
-                    <th scope="row">{formatDate(d.date, d.date.slice(0, 4) !== topYear)}</th>
+                    <th scope="row">
+                      {formatDate(d.date, d.date.slice(0, 4) !== topYear)}
+                      {d.date === liveDay && <span className="stock-muted"> {TEXT.inProgress}</span>}
+                    </th>
                     <td>{n(d.close)}</td>
                     <td>{change}</td>
                     {!panel && <td>{n(d.open)}</td>}

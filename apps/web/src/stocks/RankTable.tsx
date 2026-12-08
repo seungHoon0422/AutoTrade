@@ -1,12 +1,15 @@
 /** 종목 메인 표 (S10b.design 1·3·4절): 정렬 탭(밑줄형, 주소 ?sort=) + 기준 시각 + 국내 종목 20행.
  * 열 = 순위, 종목, 현재가, 등락률(칸만 상승·하락 바탕), 거래대금, 거래량, 시가총액. 767px 이하는 종목·현재가·등락률 + 정렬 기준 값.
  * 줄 전체를 누르면 상세. 1280 이상은 줄에 마우스·포커스 → 미리보기(onPick). 사실 숫자만, 평가 말 없음(D93). */
-import type { FocusEvent, KeyboardEvent, MouseEvent } from "react";
+import type { FocusEvent, KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import type { Board, BoardRow, BoardSort } from "../api";
+import type { Board, BoardRow, BoardSort, Market } from "../api";
 import ErrorLine from "../components/ErrorLine";
 import Tooltip from "../components/Tooltip";
 import { formatAbsPct, formatCount, formatEok, formatNum, formatSignedPct } from "../format";
+import { clock } from "./liveMath";
+import MarketState from "./MarketState";
+import { boardPath } from "./MarketTabs";
 import { TEXT } from "./stockText";
 import "../components/SubTabs.css";
 
@@ -15,26 +18,9 @@ export type BoardState =
   | { kind: "ready"; board: Board }
   | { kind: "error" };
 
-const TZ: Record<string, string> = { kr: "Asia/Seoul", us: "America/New_York" };
-const CLOSE: Record<string, string> = { kr: "15:30", us: "16:00" };
-
-/** 기준 시각: 장중 "{M월 D일} {HH:MM} 기준", 마감 뒤 "{M월 D일} 마감 기준"(그 시장 시각, 국내 15:30·미국 16:00 이후) */
-export function asOfLabel(asOf: string | null, market: string): string | null {
-  if (!asOf) return null;
-  const t = new Date(asOf);
-  if (Number.isNaN(t.getTime())) return null;
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: TZ[market] ?? TZ.kr,
-    month: "numeric",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(t);
-  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
-  const day = `${Number(get("month"))}월 ${Number(get("day"))}일`;
-  const hm = `${get("hour")}:${get("minute")}`;
-  return hm >= (CLOSE[market] ?? CLOSE.kr) ? TEXT.asOfClose(day) : TEXT.asOfTime(day, hm);
+/** 기준 시각 ISO → 한국 시각 "HH:MM"(오늘) / "M월 D일 HH:MM" (S11: 화면 시각은 전부 한국 시각) */
+export function asOfClock(asOf: string | null): string | null {
+  return asOf ? clock(asOf, Date.now()) : null;
 }
 
 /** 정렬 기준 열 (머리 강조, aria-sort, 375 4번째 열) */
@@ -43,6 +29,7 @@ function sortCol(sort: BoardSort): "pct" | "amount" | "volume" | "cap" {
 }
 
 interface RankTableProps {
+  market: Market;
   sort: BoardSort;
   state: BoardState;
   /** 서버 꺼짐을 지수 줄이 이미 알렸으면 표 자리는 조용히 */
@@ -57,7 +44,7 @@ interface RankTableProps {
 
 export default function RankTable(p: RankTableProps) {
   const board = p.state.kind === "ready" ? p.state.board : null;
-  const asOf = board ? asOfLabel(board.as_of, board.market) : null;
+  const asOf = board ? asOfClock(board.as_of) : null;
   const sortLabel = TEXT.sorts.find((s) => s.value === p.sort)?.label ?? "";
 
   let body;
@@ -66,10 +53,15 @@ export default function RankTable(p: RankTableProps) {
     body = p.serverDownShown ? null : (
       <ErrorLine className="rank-status" message={TEXT.boardError} retryLabel={TEXT.retry} onRetry={p.onRetry} retrying={p.retrying} />
     );
-  } else if (board!.state === "not_connected") body = <p className="rank-status agent-muted">{TEXT.boardNotConnected}</p>;
+  } else if (board!.state === "not_connected") {
+    body = <p className="rank-status agent-muted">{p.market === "us" ? TEXT.usNotConnected : TEXT.boardNotConnected}</p>;
+  }
   else if (board!.state === "unavailable") {
     body = <ErrorLine className="rank-status" message={TEXT.boardError} retryLabel={TEXT.retry} onRetry={p.onRetry} retrying={p.retrying} />;
-  } else body = <Table {...p} board={board!} caption={TEXT.boardCaption(sortLabel, asOf ?? "")} />;
+  } else {
+    const at = asOf ? TEXT.asOf(asOf) : "";
+    body = <Table {...p} board={board!} caption={p.market === "us" ? TEXT.boardCaptionUs(sortLabel, at) : TEXT.boardCaption(sortLabel, at)} />;
+  }
 
   return (
     <section className="rank">
@@ -78,7 +70,7 @@ export default function RankTable(p: RankTableProps) {
           {TEXT.sorts.map((s) => (
             <Tooltip key={s.value} text={s.tip}>
               <Link
-                to={s.value === "amount" ? "/stocks" : `/stocks?sort=${s.value}`}
+                to={boardPath(p.market, s.value)}
                 replace
                 className="sub-tab"
                 aria-current={s.value === p.sort ? "page" : undefined}
@@ -88,7 +80,11 @@ export default function RankTable(p: RankTableProps) {
             </Tooltip>
           ))}
         </nav>
-        {asOf && board?.state === "ok" && <p className="rank-asof">{asOf}</p>}
+        {board?.state === "ok" && (board.session || board.as_of) && (
+          <p className="rank-asof">
+            <MarketState session={board.session} at={board.as_of} stale={board.stale} />
+          </p>
+        )}
       </div>
       {body}
     </section>
@@ -98,7 +94,7 @@ export default function RankTable(p: RankTableProps) {
 function Table({ board, sort, caption, picked, onPick, onLeavePick }: { board: Board; sort: BoardSort; caption: string } & RankTableProps) {
   const navigate = useNavigate();
   const col = sortCol(sort);
-  const th = (key: string, label: string) => (
+  const th = (key: string, label: ReactNode) => (
     <th
       scope="col"
       className={`col-${key}${key === col ? " is-sorted" : ""}`}
@@ -111,7 +107,18 @@ function Table({ board, sort, caption, picked, onPick, onLeavePick }: { board: B
   // 375: 4번째 열 = 정렬 기준 값(상승률·하락률 탭이면 거래대금)
   const mobileCol = col === "pct" ? "amount" : col;
 
-  const open = (row: BoardRow) => navigate(`/stocks/kr/${row.code}`);
+  const market = board.market;
+  const href = (row: BoardRow) => `/stocks/${market}/${encodeURIComponent(row.code)}`;
+  const open = (row: BoardRow) => navigate(href(row));
+  // 미국 탭: 금액 열 머리에 (달러). 거래대금이 원화 환산이면 그 열은 국내와 같은 이름(S11f)
+  const usd = board.currency === "USD";
+  const amountUsd = board.amount_currency === "USD";
+  // 375: 열 머리 두 줄 허용(거래대금 / (달러)) — 괄호 앞에서만 줄바꿈 (S11.design 5절)
+  const dollar = (label: string) => {
+    const s = TEXT.dollar(label);
+    const i = s.indexOf("(");
+    return i > 0 ? <>{s.slice(0, i)}<wbr />{s.slice(i)}</> : s;
+  };
   return (
     <table className={`rank-table rank-table--m-${mobileCol}`} onMouseLeave={onLeavePick}>
       <caption className="sim-sr">{caption}</caption>
@@ -119,11 +126,11 @@ function Table({ board, sort, caption, picked, onPick, onLeavePick }: { board: B
         <tr>
           {th("rank", TEXT.colRank)}
           {th("name", TEXT.colName)}
-          {th("price", TEXT.colPrice)}
+          {th("price", usd ? dollar(TEXT.colPrice) : TEXT.colPrice)}
           {th("pct", TEXT.colPct)}
-          {th("amount", TEXT.colAmount)}
+          {th("amount", amountUsd ? dollar(TEXT.colAmount) : TEXT.colAmount)}
           {th("volume", TEXT.colVolume)}
-          {th("cap", TEXT.colCap)}
+          {th("cap", usd ? dollar(TEXT.colCap) : TEXT.colCap)}
         </tr>
       </thead>
       <tbody>
@@ -144,7 +151,7 @@ function Table({ board, sort, caption, picked, onPick, onLeavePick }: { board: B
             >
               <td className="col-rank">{r.rank}</td>
               <td className="col-name">
-                <Link to={`/stocks/kr/${r.code}`} className="rank-name">
+                <Link to={href(r)} className="rank-name">
                   {r.name}
                 </Link>
                 <span className="rank-code">{r.code}</span>

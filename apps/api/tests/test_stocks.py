@@ -48,13 +48,13 @@ KR_BEGINNER = {"experience": "beginner", "risk": "conservative", "market": "kr"}
     ("삼성", ["삼성전자", "삼성전자우"]),
     ("005930", ["삼성전자"]),
     ("00", ["삼성전자", "삼성전자우", "SK하이닉스"]),  # 코드 앞부분, 같은 칸은 이름 길이
-    ("AAPL", ["Apple Inc."]),
-    ("aapl", ["Apple Inc."]),
-    ("apple", ["Apple Inc.", "Apple Hospitality REIT Inc"]),
-    ("brk-b", ["Berkshire Hathaway Inc."]),
-    ("BRKB", ["Berkshire Hathaway Inc."]),
-    ("ＡＡＰＬ", ["Apple Inc."]),  # NFKC
-    ("애플", []),  # 미국 한글 이름 안 함
+    ("AAPL", ["애플"]),
+    ("aapl", ["애플"]),
+    ("apple", ["애플", "애플 호스피탈리티 리츠"]),  # 영문 이름으로도 (S11f)
+    ("brk-b", ["버크셔 해서웨이 B"]),
+    ("BRKB", ["버크셔 해서웨이 B"]),
+    ("ＡＡＰＬ", ["애플"]),  # NFKC
+    ("애플", ["애플", "애플 호스피탈리티 리츠"]),  # 한글 이름 (S11f)
     ("", []),
     ("   ", []),
 ])
@@ -182,7 +182,7 @@ def test_prices_unavailable_carries_basics(client):
     assert res.status_code == 503
     assert res.json() == {"detail": "prices_unavailable",
                           "stock": {"market": "us", "exchange": "NYSE", "code": "APLE",
-                                    "name": "Apple Hospitality REIT Inc"}}
+                                    "name": "애플 호스피탈리티 리츠"}}
 
 
 @pytest.mark.parametrize("path", ["/api/stocks/kr/999999", "/api/stocks/kr/abc", "/api/stocks/us/aapl",
@@ -687,8 +687,8 @@ def test_listing_shares_column_format2(tmp_path):
     src.refresh_if_stale("kr").join(5)
     data = json.loads((tmp_path / "fdr" / "kr.json").read_text())
     assert data["format"] == 2
-    assert data["rows"][:3] == [["005930", "삼성전자", "KOSPI", 5969782550], ["000001", "영", "KOSPI", None],
-                                ["000002", "없음", "KOSDAQ", None]]
+    assert data["rows"][:3] == [["005930", "삼성전자", "KOSPI", 5969782550, "stock", None],
+                                ["000001", "영", "KOSPI", None, "stock", None], ["000002", "없음", "KOSDAQ", None, "stock", None]]
     assert src.shares_of("kr", "005930") == 5969782550
     assert src.shares_of("kr", "000001") is None and src.shares_of("kr", "999999") is None
     assert src.shares_of("us", "AAPL") is None
@@ -849,7 +849,8 @@ def test_display_code_is_classified():
 def test_ref_built_only_by_display_entry():
     """외부 호출 대상(Ref)은 목록·고정 표를 거친 표시 코드만 만든다 (D76·D90)."""
     users = {p for p in PY_FILES if re.search(r"\bRef\(", p.read_text("utf-8"))}
-    assert {p.stem for p in users if not _in_providers(p)} <= {"stocks", "market", "board"}
+    # listing = 공급자 목록 자기 코드로 종목 정보를 채울 때만(S11f)
+    assert {p.stem for p in users if not _in_providers(p)} <= {"stocks", "market", "board", "listing"}
 
 
 def test_display_modules_do_not_write_db():

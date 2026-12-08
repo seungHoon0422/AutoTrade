@@ -1145,6 +1145,12 @@ a.strip-link:focus-visible {
     display: table-cell;
   }
 
+  /* 미국 탭 금액 열 머리 두 줄 허용(거래대금 / (달러)), 괄호 앞에서만 줄바꿈 (S11.design 5절) */
+  .rank-table thead th {
+    white-space: normal;
+    word-break: keep-all;
+  }
+
   .rank-table td {
     height: var(--rank-row-h-sm);
     font-size: var(--fs-13);
@@ -1407,5 +1413,451 @@ a.strip-link:focus-visible {
   /* 상세 검색창 폭 360 (S10c.design 1절) */
   .stock-lead {
     max-width: var(--search-w);
+  }
+}
+
+/* ==== S11 토스 연결 (S11.design) ==== */
+
+/* 장 상태 + 기준 시각: 라벨 먼저, 8 띄우고 시각. 열린 상태만 진하게 */
+.mstate {
+  display: inline-flex;
+  align-items: baseline;
+  column-gap: var(--sp-2);
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--ink-500);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.mstate-label.is-open {
+  font-weight: var(--fw-600);
+  color: var(--ink-900);
+}
+
+.mstate-tip {
+  outline-offset: var(--focus-offset);
+}
+
+/* 배지: 높이 22, 좌우 6, radius 4. 유형 = 중립, 지정 사항·거래정지 = 경고색 */
+.badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--badge-gap);
+}
+
+.head-title .badges {
+  margin-left: var(--sp-1); /* 코드·시장과 12 (gap 8 + 4) */
+  align-self: center;
+}
+
+.badges--line {
+  display: flex;
+  margin-top: var(--sp-2);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  height: var(--badge-h);
+  padding: 0 var(--badge-px);
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  font-weight: var(--fw-500);
+  color: var(--ink-900);
+  background: var(--bg-sub);
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+}
+
+.badge--warn {
+  color: var(--warn);
+  background: var(--warn-bg);
+}
+
+.badge-pair + .badge-pair {
+  margin-left: var(--badge-gap); /* 쌍 사이 12 */
+}
+
+.badge-pair-in {
+  display: inline-flex;
+  align-items: center;
+  column-gap: var(--badge-gap);
+}
+
+.badge-period {
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--ink-500);
+  white-space: nowrap;
+}
+
+/* 미국 영문 이름: 최대 240 말줄임 */
+.stock-name-en {
+  max-width: var(--name-en-max);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.head-title {
+  flex-wrap: wrap;
+  row-gap: var(--sp-1);
+}
+
+.head-title .stock-name-en {
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+}
+
+.head-title .stock-code-line {
+  align-items: baseline;
+}
+
+/* 머리 + 종목 정보 줄 한 덩어리, 아래 1px 선 */
+.head-wrap {
+  padding-bottom: var(--sp-6);
+  border-bottom: var(--border);
+}
+
+.head-wrap .head-wide {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.info-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--sp-6);
+  margin-top: var(--sp-4);
+}
+
+.info-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: var(--head-row-h);
+  padding: 0;
+  font: inherit;
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  font-weight: var(--fw-600);
+  color: var(--ink-500);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.info-toggle[aria-expanded="true"] .ind-button-chevron {
+  margin-top: calc(var(--chevron-size) / 2);
+  transform: scale(0.7) rotate(225deg);
+}
+
+.info-items {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--sp-6);
+  margin: 0;
+}
+
+.info-item {
+  display: flex;
+  align-items: center;
+  column-gap: var(--badge-gap);
+  height: var(--head-row-h);
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+}
+
+.info-item dt {
+  color: var(--ink-500);
+}
+
+.info-item dd {
+  margin: 0;
+  font-weight: var(--fw-600);
+  color: var(--ink-900);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 시세 표 "더 보기" (입문·중급) */
+.quote-more,
+.inv-more {
+  justify-self: start;
+  height: var(--sp-10);
+  padding: 0;
+  font: inherit;
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  font-weight: var(--fw-600);
+  color: var(--blue-600);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.quote-more {
+  grid-column: 1 / -1;
+}
+
+/* 1일 차트 빈 칸(안 줘요, 연결 필요, 실패): 차트 높이 유지, 왼쪽 위 16 */
+.stock-chart-empty {
+  height: calc(var(--candle-price-h) + var(--candle-axis-h));
+  margin-top: var(--sp-4);
+  padding: var(--sp-4);
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+}
+
+.stock-chart-empty p {
+  margin: 0;
+}
+
+.ind-menu-row.is-dim {
+  color: var(--ink-500);
+  cursor: default;
+}
+
+/* 지수 줄 3줄: 전날 대비 왼쪽, 장 상태 오른쪽 */
+.strip-line3 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  column-gap: var(--sp-2);
+  min-width: 0;
+}
+
+.strip-state {
+  margin-left: auto;
+}
+
+/* 국내/미국 (S11f) */
+.market-tabs {
+  display: flex;
+  column-gap: var(--sp-4);
+  margin-top: var(--sp-10);
+}
+
+.market-tab {
+  font-size: var(--fs-20);
+  line-height: var(--lh-20);
+  font-weight: var(--fw-700);
+  color: var(--ink-500);
+  text-decoration: none;
+}
+
+.market-tab[aria-current="page"] {
+  color: var(--ink-900);
+}
+
+.market-tabs + .rank,
+.market-tabs + .stocks-board .rank {
+  margin-top: var(--sp-4);
+}
+
+.rank-asof .mstate {
+  vertical-align: baseline;
+}
+
+.stock-search-meta > .stock-search-en {
+  max-width: var(--search-en-max);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 오른쪽 패널: 높이 = 내용(S11 결정 5), 표 몸통 최대 8줄 안 스크롤 */
+.quote-panel-inner {
+  position: static;
+}
+
+.stock-daily--panel {
+  flex: none;
+}
+
+.stock-daily--panel .stock-daily-scroll {
+  flex: none;
+  max-height: calc(var(--panel-body-max) + var(--panel-row-h));
+}
+
+/* 투자자별 매매 (S11g): 일별 시세 아래 24 + 1px + 24 */
+.inv {
+  margin-top: var(--sp-6);
+  padding-top: var(--sp-6);
+  border-top: var(--border);
+}
+
+.stocks-col .quote-main > .inv {
+  margin-top: var(--sp-8);
+}
+
+.inv-status {
+  margin: 0;
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--ink-500);
+}
+
+.inv-bars-day {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--ink-500);
+}
+
+.inv-prov {
+  color: var(--ink-500);
+  font-weight: var(--fw-400);
+}
+
+.inv-bar-row {
+  display: grid;
+  grid-template-columns: var(--inv-label-w) var(--inv-value-w) var(--inv-bar-w);
+  align-items: center;
+  height: var(--head-row-h);
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+}
+
+.inv-bar-label {
+  color: var(--ink-500);
+}
+
+.inv-bar-value {
+  padding-right: var(--sp-3);
+  text-align: right;
+  font-weight: var(--fw-600);
+  color: var(--ink-900);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 가운데 1px 세로축, 막대는 한 색(--ink-500), 방향이 부호 */
+.inv-bar-track {
+  position: relative;
+  height: 100%;
+}
+
+.inv-bar-track::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  border-left: var(--border);
+}
+
+.inv-bar {
+  position: absolute;
+  top: 50%;
+  height: var(--inv-bar-h);
+  background: var(--ink-500);
+  transform: translateY(-50%);
+}
+
+.inv-bar--pos {
+  left: 50%;
+}
+
+.inv-bar--neg {
+  right: 50%;
+}
+
+.inv-rate {
+  display: flex;
+  column-gap: var(--sp-2);
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+}
+
+.inv-rate-value {
+  font-weight: var(--fw-600);
+  font-variant-numeric: tabular-nums;
+}
+
+.inv-scroll {
+  max-height: calc(var(--panel-body-max) + var(--panel-row-h));
+  margin-top: var(--sp-4);
+  overflow-y: auto;
+}
+
+.inv-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  font-variant-numeric: tabular-nums;
+}
+
+.inv-table th,
+.inv-table td {
+  height: var(--panel-row-h);
+  padding: 0 0 0 var(--sp-2);
+  text-align: right;
+  white-space: nowrap;
+  border-bottom: var(--border);
+}
+
+.inv-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  font-weight: var(--fw-400);
+  color: var(--ink-500);
+  background: var(--bg);
+}
+
+.inv-table th:first-child {
+  width: var(--inv-col-date);
+  padding-left: 0;
+  text-align: left;
+}
+
+.inv-table tbody th {
+  font-weight: var(--fw-400);
+  color: var(--ink-900);
+}
+
+.inv-table th:nth-child(2),
+.inv-table th:nth-child(3),
+.inv-table th:nth-child(4) {
+  width: var(--inv-col-num);
+}
+
+.inv-table th:nth-child(5) {
+  width: var(--inv-col-rate);
+}
+
+@media (max-width: 767px) {
+  .inv-bar-row {
+    grid-template-columns: var(--inv-label-w) var(--inv-value-w) var(--inv-bar-w-sm);
+  }
+
+  .inv-table th:first-child {
+    width: var(--inv-col-date-sm);
+  }
+
+  .inv-table th:nth-child(2),
+  .inv-table th:nth-child(3),
+  .inv-table th:nth-child(4) {
+    width: var(--inv-col-num-sm);
+  }
+
+  .stock-chart-empty {
+    height: calc(var(--candle-price-h-sm) + var(--candle-axis-h));
+  }
+
+  /* 375 지수 줄: 상태는 3줄 오른쪽 그대로, 넘치면 아래로 */
+  .strip-line3 {
+    flex-wrap: wrap;
+  }
+}
+
+@media (min-width: 1280px) {
+  .stock-chart-empty {
+    height: calc(var(--candle-price-h-wide) + var(--candle-axis-h));
   }
 }
