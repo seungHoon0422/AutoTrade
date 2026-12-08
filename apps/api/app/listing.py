@@ -1,10 +1,11 @@
-"""종목 목록과 검색 (S7a, D67·D68·D69·D76). 목록을 가져오는 코드는 이 파일 한 곳에만 둔다.
+"""종목 목록과 검색 (S7a·S11, D67·D68·D69·D76·D84). 목록 파일 캐시와 검색은 이 파일 한 곳에 둔다.
 
-- FdrListing: FinanceDataReader StockListing → data/listings/fdr/{kr|us}.json (덮어쓰기). 낡으면 낡은 것을
-  그대로 쓰고 배경에서 갱신한다. 검색 요청은 네트워크를 기다리지 않는다.
+- 받기는 공급자 ListingFeed(경로표가 고름, D111): 지금은 FDR(providers/fdr/listing.py). S11f에서 토스 → FDR 대체.
+- FileListing: data/listings/{공급자}/{kr|us}.json (덮어쓰기). 낡으면 낡은 것을 그대로 쓰고 배경에서 갱신한다.
+  검색 요청은 네트워크를 기다리지 않는다.
 - 국내 상장주식수(S9a, D84)는 목록 파일 행의 4번째 칸. `Listed`(검색·찾기 결과)엔 넣지 않고 shares_of()로만 낸다.
   검색 순서·어떤 목록에도 정렬 기준으로 쓰이지 않는다(테스트로 막음).
-- FakeListing: fixtures/fake_stocks.json (AUTOTRADE_PRICES=fake). 실제 값 아님.
+- FakeListing: 가짜 공급자 목록(fixtures/fake_stocks.json, AUTOTRADE_PRICES=fake). 실제 값 아님.
 목록은 백테스트 입력이 아니다. 판단 코드(backtest·runs·proposer·proposals·versions·guardrails)는
 이 모듈을 import하지 않는다 (D72).
 """
@@ -20,8 +21,12 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterable, Literal, Protocol, TypedDict
+from typing import Any, Callable, Literal, Protocol, TypedDict
 from zoneinfo import ZoneInfo
+
+from .providers import config
+from .providers.base import ListingFeed, StockBrief
+from .providers.registry import get_registry
 
 log = logging.getLogger(__name__)
 
@@ -29,9 +34,7 @@ Market = Literal["kr", "us"]
 MARKETS: tuple[Market, ...] = ("kr", "us")
 Exchange = Literal["KOSPI", "KOSDAQ", "NASDAQ", "NYSE"]
 
-API_DIR = Path(__file__).resolve().parents[1]
-DEFAULT_LISTING_DIR = API_DIR / "data" / "listings"
-FIXTURE_PATH = API_DIR / "fixtures" / "fake_stocks.json"
+DEFAULT_LISTING_DIR = config.DATA_DIR / "listings"
 
 CODE_RE: dict[str, re.Pattern[str]] = {
     "kr": re.compile(r"^[0-9A-Z]{6}$"),
@@ -86,68 +89,41 @@ def _shares(value: Any) -> int | None:
     return int(n)
 
 
-# ---- FinanceDataReader -------------------------------------------------------
-
-KR_EXCHANGES = {"KOSPI": "KOSPI", "KOSDAQ": "KOSDAQ", "KOSDAQ GLOBAL": "KOSDAQ"}  # KONEX 제외
-
-
-def kr_rows(records: Iterable[dict[str, Any]]) -> list[Fetched]:
-    """StockListing('KRX') 행 → Fetched. 6자리 영숫자 코드, KOSPI·KOSDAQ(GLOBAL 포함)만. `Stocks` = 상장주식수."""
-    out: list[Fetched] = []
-    seen: set[str] = set()
-    for r in records:
-        code = str(r.get("Code", "")).strip().upper()
-        exchange = KR_EXCHANGES.get(str(r.get("Market", "")).strip())
-        name = str(r.get("Name", "")).strip()
-        if exchange is None or not name or not CODE_RE["kr"].match(code) or code in seen:
-            continue
-        seen.add(code)
-        out.append({"market": "kr", "exchange": exchange, "code": code, "name": name,  # type: ignore[typeddict-item]
-                    "shares": _shares(r.get("Stocks"))})
-    return out
+def fetched(brief: StockBrief) -> "Fetched":
+    """공급자 목록 한 줄 → 파일 한 줄. 상장주식수는 국내만(D84)."""
+    return {"market": brief.ref.scope, "exchange": brief.segment, "code": brief.ref.code,  # type: ignore[typeddict-item]
+            "name": brief.name, "shares": brief.shares if brief.ref.scope == "kr" else None}
 
 
-def us_rows(by_exchange: Iterable[tuple[Exchange, Iterable[dict[str, Any]]]]) -> list[Listed]:
-    """StockListing('NASDAQ'·'NYSE') 행 → Listed. 공백·점 → `-`, 형식 밖 버림, 중복은 먼저 온 것 (D67)."""
-    out: list[Listed] = []
-    seen: set[str] = set()
-    for exchange, records in by_exchange:
-        for r in records:
-            code = re.sub(r"[ .]+", "-", str(r.get("Symbol", "")).strip().upper())
-            name = str(r.get("Name", "")).strip()
-            if not name or not CODE_RE["us"].match(code) or code in seen:
-                continue
-            seen.add(code)
-            out.append({"market": "us", "exchange": exchange, "code": code, "name": name})
-    return out
+def feed_fetch(feed: ListingFeed) -> Callable[[Market], list[Fetched]]:
+    """ListingFeed → FileListing.fetch. 우리 코드 형식(CODE_RE) 밖 줄은 버린다(D67·D76)."""
 
+    def fetch(market: Market) -> list[Fetched]:
+        return [fetched(b) for b in feed.universe(market) if CODE_RE[market].match(b.ref.code)]
 
-def _fdr_listing(market: Market) -> list[Fetched]:
-    import FinanceDataReader as fdr  # 지연 import: 앱 시작·테스트에서 pandas를 안 불러옴 (D35)
-
-    if market == "kr":
-        return kr_rows(fdr.StockListing("KRX").to_dict("records"))
-    return us_rows(
-        (ex, fdr.StockListing(ex).to_dict("records")) for ex in ("NASDAQ", "NYSE")  # type: ignore[misc]
-    )
+    return fetch
 
 
 def _now_utc() -> datetime:
     return datetime.now(timezone.utc)
 
 
-class FdrListing:
-    """data/listings/fdr/{market}.json. 신선 = fetched_at의 KST 날짜가 오늘 (D68)."""
-
-    name = "fdr"
+class FileListing:
+    """data/listings/{name}/{market}.json. 신선 = fetched_at의 KST 날짜가 오늘 (D68). name = 받은 공급자."""
 
     def __init__(
         self,
         cache_dir: Path = DEFAULT_LISTING_DIR,
-        fetch: Callable[[Market], list[Fetched]] = _fdr_listing,
+        fetch: Callable[[Market], list[Fetched]] | None = None,
         now: Callable[[], datetime] = _now_utc,
         timeout_s: float = LISTING_TIMEOUT_S,
+        name: str = "fdr",
     ) -> None:
+        if fetch is None:
+            from .providers.fdr.listing import FdrUniverse
+
+            fetch = feed_fetch(FdrUniverse())
+        self.name = name
         self.cache_dir = cache_dir
         self.fetch = fetch
         self.now = now
@@ -264,46 +240,49 @@ class FdrListing:
 
 
 class FakeListing:
-    """가짜 목록 (D74). fixtures/fake_stocks.json "stocks". 실제 값 아님."""
+    """가짜 목록 (D74). 가짜 공급자 ListingFeed(fixtures/fake_stocks.json "stocks"). 실제 값 아님. 파일 안 씀."""
 
     name = "fake"
 
-    def __init__(self, fixture_path: Path = FIXTURE_PATH) -> None:
-        self.fixture_path = fixture_path
+    def __init__(self, feed: ListingFeed | None = None) -> None:
+        if feed is None:
+            from .providers.fake import FakeFeeds
+
+            feed = FakeFeeds()
+        self.feed = feed
 
     def rows(self, market: Market) -> list[Listed]:
-        data = json.loads(self.fixture_path.read_text(encoding="utf-8"))
-        return [
-            {"market": s["market"], "exchange": s["exchange"], "code": s["code"], "name": s["name"]}
-            for s in data["stocks"]
-            if s["market"] == market
-        ]
+        return [{"market": market, "exchange": b.segment, "code": b.ref.code, "name": b.name}  # type: ignore[typeddict-item]
+                for b in self.feed.universe(market)]
 
     def shares_of(self, market: Market, code: str) -> int | None:
         if market != "kr":
             return None
-        data = json.loads(self.fixture_path.read_text(encoding="utf-8"))
-        stock = next((s for s in data["stocks"] if s["market"] == market and s["code"] == code), None)
-        return None if stock is None else _shares(stock.get("shares"))
+        brief = next((b for b in self.feed.universe(market) if b.ref.code == code), None)
+        return None if brief is None else _shares(brief.shares)
 
 
-_FDR_LISTING: FdrListing | None = None
+_FILE_LISTINGS: dict[str, FileListing] = {}
+_FILE_GUARD = threading.Lock()
 
 
 def listing_source() -> ListingSource:
-    """FastAPI 의존성. AUTOTRADE_PRICES=fake면 가짜 (D74). 실제 쪽은 앱 하나에 하나(갱신 상태를 메모리에 둔다)."""
-    global _FDR_LISTING
-    if os.environ.get("AUTOTRADE_PRICES") == "fake":
+    """FastAPI 의존성. AUTOTRADE_PRICES=fake면 가짜 (D74). 실제 쪽은 경로표의 목록 공급자 하나에 하나
+    (갱신 상태를 메모리에 둔다). 키가 없거나 아무도 안 주면 ProviderError."""
+    if config.fake_mode():
         return FakeListing()
-    if _FDR_LISTING is None:
-        _FDR_LISTING = FdrListing()
-    return _FDR_LISTING
+    name, feed = get_registry().get(ListingFeed, "kr")
+    with _FILE_GUARD:
+        src = _FILE_LISTINGS.get(name)
+        if src is None:
+            src = _FILE_LISTINGS[name] = FileListing(fetch=feed_fetch(feed), name=name)
+        return src
 
 
 def start_background_refresh() -> None:
     """앱 시작(lifespan) 때 낡은 목록 갱신을 배경에서 시작. 가짜 모드면 아무것도 안 한다."""
     source = listing_source()
-    if isinstance(source, FdrListing):
+    if isinstance(source, FileListing):
         for market in MARKETS:
             source.refresh_if_stale(market)
 

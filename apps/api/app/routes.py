@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt
 
 from . import backtest, board, chart, guardrails, harness_builder, listing, market, prices, proposals, runs, stocks, user_settings, versions
 from .db import LOCAL_USER_ID, connect, utc_now
+from .providers.registry import Registry, get_registry
 
 router = APIRouter(prefix="/api")
 log = logging.getLogger(__name__)
@@ -388,7 +389,7 @@ def get_stock(
     interval: Literal["d", "w", "m"] = Query("d"),
     user_id: int = Depends(current_user_id),
     source: listing.ListingSource = Depends(listing.listing_source),
-    quotes: prices.QuoteSource = Depends(prices.quote_source),
+    registry: Registry = Depends(get_registry),
 ) -> dict[str, Any] | JSONResponse:
     """종목 화면 하나 = 읽기 API 하나 (D19·D70). 형식 틀림·목록에 없음 → stock null (D11).
     503 listing_unavailable / 503 prices_unavailable(+ stock 기본값: 이름을 띄울 수 있게).
@@ -396,7 +397,7 @@ def get_stock(
     if not chart.allowed(rng, interval):
         raise HTTPException(status_code=422, detail="range_interval")
     try:
-        stock = stocks.view(connect, user_id, source, quotes, market, code, rng, interval)
+        stock = stocks.view(connect, user_id, source, registry, market, code, rng, interval)
     except listing.ListingUnavailable:
         raise HTTPException(status_code=503, detail="listing_unavailable") from None
     except stocks.PricesUnavailable as e:
@@ -412,10 +413,11 @@ def get_board(
     sort: Literal["amount", "volume", "gainers", "losers", "cap"] = Query("amount"),
     user_id: int = Depends(current_user_id),
     source: listing.ListingSource = Depends(listing.listing_source),
+    registry: Registry = Depends(get_registry),
 ) -> dict[str, Any]:
     """종목 메인 표 (S10b, D93~D99). 늘 200: state ok·not_connected(키 없음, 외부 호출 0)·unavailable.
     형제 키 experience: 미리보기 차트 모양의 기본값(D91과 같은 규칙)."""
-    data = board.view(source, market, sort)
+    data = board.view(source, registry, market, sort)
     experience = "beginner"
     try:
         conn = connect()
@@ -433,19 +435,19 @@ def get_board_preview(
     market: Literal["kr", "us"] = Query("kr"),
     code: str = Query("", max_length=12),
     source: listing.ListingSource = Depends(listing.listing_source),
-    quotes: prices.QuoteSource = Depends(prices.quote_source),
+    registry: Registry = Depends(get_registry),
 ) -> dict[str, Any]:
     """미리보기 (D101): 지금 표 캐시 행에 있는 코드만, 아니면 null(외부 호출 0). 시세 실패도 null(화면은 차트 자리만 빔)."""
     try:
-        return {"preview": board.preview(source, quotes, market, code)}
+        return {"preview": board.preview(source, registry, market, code)}
     except Exception:
         return {"preview": None}
 
 
 @router.get("/market")
-def get_market(quotes: prices.QuoteSource = Depends(prices.quote_source)) -> dict[str, Any]:
+def get_market(registry: Registry = Depends(get_registry)) -> dict[str, Any]:
     """시장 칸 6개 (D86·D87). 늘 200, 순서 고정. 칸마다 실패면 그 칸만 error."""
-    return {"items": market.items(quotes)}
+    return {"items": market.items(registry)}
 
 
 @router.get("/market/{code}", response_model=None)
@@ -454,14 +456,14 @@ def get_market_index(
     rng: Literal["1m", "3m", "6m", "1y", "3y", "5y"] = Query("1y", alias="range"),
     interval: Literal["d", "w", "m"] = Query("d"),
     user_id: int = Depends(current_user_id),
-    quotes: prices.QuoteSource = Depends(prices.quote_source),
+    registry: Registry = Depends(get_registry),
 ) -> dict[str, Any] | JSONResponse:
     """지수 화면 하나 (D86). 표에 없는 코드 → index null, 외부 호출 0 (D11·D76). 조합 밖 422 (D82).
     503 prices_unavailable(+ index 기본값: 이름을 띄울 수 있게)."""
     if not chart.allowed(rng, interval):
         raise HTTPException(status_code=422, detail="range_interval")
     try:
-        index = market.view(connect, user_id, quotes, code, rng, interval)
+        index = market.view(connect, user_id, registry, code, rng, interval)
     except market.PricesUnavailable as e:
         return JSONResponse(
             status_code=503, content={"detail": "prices_unavailable", "index": market.basics(e.entry)}

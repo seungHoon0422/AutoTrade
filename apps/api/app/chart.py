@@ -1,6 +1,7 @@
 """종목 화면 숫자 (S9a, D73·D81·D82). 순수 함수만: IO 없음, 판단에 안 들어간다 (D72·D90).
 
-입력은 표시용 일봉(prices.Candle, 저장 때 반올림 끝). 여기서는 묶기·고르기·차이 계산만 한다.
+입력은 공급자 일봉(providers.base.Ohlcv, Decimal). 응답 직전 반올림·보정은 candles() 한 곳(D80·D108).
+그 뒤로는 반올림 끝난 Candle로 묶기·고르기·차이 계산만 한다.
 - 봉 묶기: 주 = ISO 주(월~일), 월 = 달력 월. 시 = 첫날, 고 = 최대, 저 = 최소, 종 = 끝날, 거래량 = 합, 날짜 = 첫 거래일
 - 기간·52주 통계는 봉 단위와 무관하게 일봉에서. 최고·최저는 고가·저가 기준, 같으면 이른 날짜
 """
@@ -11,7 +12,10 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Literal
 
-from .prices import Candle, Instrument
+from .providers.base import Ohlcv
+
+# 일봉 한 개(응답용, 반올림 끝): 날짜, 시가, 고가, 저가, 종가, 거래량(없으면 None). 날짜 오름차순
+Candle = tuple[str, "int | float", "int | float", "int | float", "int | float", "int | None"]
 
 Interval = Literal["d", "w", "m"]
 Range = Literal["1m", "3m", "6m", "1y", "3y", "5y"]
@@ -23,6 +27,26 @@ ALLOWED: dict[str, set[str]] = {
     "m": {"1y", "3y", "5y"},
 }
 DAYS_ROWS = 20  # 일별 시세 표 줄 수
+
+
+def round_price(decimals: int, value: float | int | str | Decimal) -> int | float:
+    """응답 직전 한 번 반올림 (D73·D80·D108): 자릿수는 종목 종류(국내 주식 0, 그 밖 2). ROUND_HALF_UP."""
+    q = Decimal(1).scaleb(-decimals)
+    d = Decimal(str(value)).quantize(q, rounding=ROUND_HALF_UP)
+    return int(d) if decimals == 0 else float(d)
+
+
+def candles(bars: list[Ohlcv], decimals: int) -> list[Candle]:
+    """공급자 일봉 → 응답 Candle (D80): 반올림, 시·고·저가 0 이하면 종가로, 고 = max, 저 = min.
+    거래량이 전 기간 없거나 0이면 전부 None."""
+    no_volume = all(not b.volume for b in bars)
+    out: list[Candle] = []
+    for b in bars:
+        close = round_price(decimals, b.close)
+        ohl = [close if x <= 0 else round_price(decimals, x) for x in (b.open, b.high, b.low)]
+        allv = [*ohl, close]
+        out.append((b.t.isoformat(), ohl[0], max(allv), min(allv), close, None if no_volume else b.volume))
+    return out
 
 
 def allowed(rng: str, interval: str) -> bool:
@@ -97,9 +121,9 @@ def _ohlcv(bar: Candle) -> dict[str, Any]:
     return {"date": bar[0], "open": bar[1], "high": bar[2], "low": bar[3], "close": bar[4], "volume": bar[5]}
 
 
-def view(inst: Instrument, daily: list[Candle], rng: str, interval: str) -> dict[str, Any]:
-    """종목·지수 화면의 숫자 부분. daily는 오름차순 일봉 1개 이상."""
-    dec = inst.decimals
+def view(decimals: int, daily: list[Candle], rng: str, interval: str) -> dict[str, Any]:
+    """종목·지수 화면의 숫자 부분. daily는 오름차순 일봉 1개 이상(candles()를 거친 값)."""
+    dec = decimals
     last = daily[-1]
     prev = daily[-2] if len(daily) > 1 else None
     change, pct = diff(dec, prev[4], last[4]) if prev else (None, None)

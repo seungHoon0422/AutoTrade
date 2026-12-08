@@ -1,12 +1,14 @@
-"""종목 메인 표 (S10b, D93~D101): 정렬 탭 5개(거래대금·거래량·상승률·하락률·시가총액), 행 20, 기준 시각.
+"""종목 메인 표 (S10b·S11, D93~D101·D111): 정렬 탭 5개(거래대금·거래량·상승률·하락률·시가총액), 행 20, 기준 시각.
 
-- 출처: 토스 순위(D94). 시가총액 탭은 토스에 순위가 없어 계산(D95). 이름·거래소는 목록(D67), 국내 상장주식수는 D84.
+- 출처: 경로표의 RankingFeed(지금 토스, D94). 시가총액 탭은 순위가 없어 계산(D95): 같은 출처의 현재가·종목 정보·일봉.
+  이름·거래소는 목록(D67), 국내 상장주식수는 D84.
 - 거르기(D94): ① 목록에 없는 코드(ETF·ETN·KONEX 등) ② 국내 우선주(코드 6번째 글자 ≠ 0) ③ 국내 이름에 "스팩" ④ 거래량 0
   → 앞 20행, 순위 다시 1~20. 우리가 고르는 기준(유의 종목 빼기 등)은 만들지 않는다(D93).
-- 캐시(D98): 메모리만, 키 (client_id, market, sort), 30초, 같은 키 동시 요청은 한 번. 실패하면 직전 값 + stale, 없으면 unavailable.
+- 캐시(D98): 메모리만, 키 (출처, 키 주인, market, sort), 30초, 같은 키 동시 요청은 한 번. 실패하면 직전 값 + stale, 없으면 unavailable.
   키가 없으면 not_connected(외부 호출 0). 시세 원본을 파일에 쌓지 않는다(D92 본인용). 시가총액 후보 목록만 하루 1번 파일.
-- 가짜 모드(D99): fixtures/fake_stocks.json "board" — 정렬 5개를 여기서 계산한다(QA가 같은 계산으로 대조).
+- 가짜 모드(D99): 가짜 공급자가 fixtures/fake_stocks.json "board"에서 순위를 계산 → 같은 조립 코드를 탄다.
   정렬: 값 큰 순(하락률은 작은 순), 같으면 코드 오름차순. 상승률 탭은 오른 종목만, 하락률 탭은 내린 종목만.
+  가짜 모드는 후보 목록도 파일에 안 쓴다(메모리).
 - 상장주식수로 줄 세우는 곳은 cap_order() 한 함수뿐(D100). 표시용이라 판단에 안 들어간다(D72·D90). 읽기만.
 """
 from __future__ import annotations
@@ -17,27 +19,29 @@ import os
 import threading
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from decimal import ROUND_HALF_UP, Decimal
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable, Iterable
 from zoneinfo import ZoneInfo
 
-from . import chart, stocks, toss
+from . import chart, stocks
 from .listing import Listed, ListingSource, Market, find
-from .prices import STOCKS_FIXTURE_PATH, QuoteSource
+from .providers.base import (
+    DailyFeed, NotConnected, ProviderError, QuoteFeed, RankingFeed, Ref, StockInfoFeed, Unsupported,
+)
+from .providers.config import DATA_DIR
+from .providers.registry import Registry
 
 log = logging.getLogger(__name__)
 
 SORTS = ("amount", "volume", "gainers", "losers", "cap")
-KIND = {"amount": "MARKET_TRADING_AMOUNT", "volume": "MARKET_TRADING_VOLUME", "gainers": "TOP_GAINERS", "losers": "TOP_LOSERS"}
-COUNTRY = {"kr": "KR", "us": "US"}
 TZ = {"kr": ZoneInfo("Asia/Seoul"), "us": ZoneInfo("America/New_York")}
 ROWS = 20
 TTL_S = 30.0
 CAP_CANDIDATES = 100
+CAP_DAYS = 10  # 시가총액 탭 행마다 최근 일봉(전날 종가·오늘 거래량)
 PREVIEW_MONTHS = 3
-FAKE_CLIENT = "fake"
 
 _now: Callable[[], float] = time.monotonic  # 테스트가 바꿔 끼운다
 
@@ -48,40 +52,28 @@ class _Entry:
     data: dict[str, Any]
 
 
-_CACHE: dict[tuple[str, str, str], _Entry] = {}
-_LOCKS: dict[tuple[str, str, str], threading.Lock] = {}
+Key = tuple[str, str, str, str]  # (출처, 키 주인, 시장, 정렬)
+_CACHE: dict[Key, _Entry] = {}
+_LOCKS: dict[Key, threading.Lock] = {}
 _GUARD = threading.Lock()
+_MASTERS: dict[tuple[str, str, str], dict[str, Any]] = {}  # 파일을 안 쓰는 모드(가짜)의 후보 목록
 
 
 def clear_cache() -> None:
     with _GUARD:
         _CACHE.clear()
         _LOCKS.clear()
+        _MASTERS.clear()
 
 
-def _lock(key: tuple[str, str, str]) -> threading.Lock:
+def _lock(key: Key) -> threading.Lock:
     with _GUARD:
         return _LOCKS.setdefault(key, threading.Lock())
 
 
-def _round(value: float, decimals: int) -> int | float:
-    d = Decimal(str(value)).quantize(Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_UP)
-    return int(d) if decimals == 0 else float(d)
-
-
-def _code(market: str, symbol: str) -> str:
-    """토스 심볼 → 우리 코드. 미국 `BRK.B` → `BRK-B` (D67 형식)."""
-    s = symbol.strip().upper()
-    return s.replace(".", "-") if market == "us" else s
-
-
-def _symbol(market: str, code: str) -> str:
-    return code.replace("-", ".") if market == "us" else code
-
-
 # ---- 거르기·정렬 (순수) -----------------------------------------------------------
 
-def keep(market: str, listed: Listed | None, volume: float | None) -> bool:
+def keep(market: str, listed: Listed | None, volume: int | float | Decimal | None) -> bool:
     """D94 거르기 4개."""
     if listed is None:  # ① 목록에 없음
         return False
@@ -92,24 +84,24 @@ def keep(market: str, listed: Listed | None, volume: float | None) -> bool:
     return volume != 0  # ④ 거래량 0(거래정지)
 
 
-def cap_order(items: Iterable[tuple[str, float, float]]) -> list[tuple[str, float, float]]:
+def cap_order(items: Iterable[tuple[str, Any, Any]]) -> list[tuple[str, Any, Any]]:
     """(코드, 상장주식수, 가격) → 시가총액 큰 순, 같으면 코드. 상장주식수로 줄 세우는 유일한 곳 (D100)."""
-    return sorted(items, key=lambda it: (-(it[1] * it[2]), it[0]))
+    return sorted(items, key=lambda it: (-(Decimal(str(it[1])) * Decimal(str(it[2]))), it[0]))
 
 
-def _row(market: str, listed: Listed, price: float, change_pct: float | None, volume: float | None,
-         amount: float | None, shares: float | None) -> dict[str, Any]:
+def _row(market: str, listed: Listed, price: Decimal, change_pct: Decimal | None, volume: int | None,
+         amount: Decimal | None, shares: int | float | None) -> dict[str, Any]:
     dec = stocks.DECIMALS[market]
-    p = _round(price, dec)
+    p = chart.round_price(dec, price)
     return {
         "rank": 0,
         "code": listed["code"],
         "name": listed["name"],
         "exchange": listed["exchange"],
         "price": p,
-        "change_pct": None if change_pct is None else _round(change_pct, 2),
+        "change_pct": None if change_pct is None else chart.round_price(2, change_pct),
         "volume": None if volume is None else int(volume),
-        "amount": None if amount is None else (int(amount) if market == "kr" else _round(amount, 2)),
+        "amount": None if amount is None else (int(amount) if market == "kr" else chart.round_price(2, amount)),
         "market_cap": None if shares is None else int(shares * p),
     }
 
@@ -126,7 +118,7 @@ def _shell(state: str, market: str, sort: str) -> dict[str, Any]:
             "currency": stocks.CURRENCY[market], "decimals": stocks.DECIMALS[market], "rows": []}
 
 
-def _pct(last: float, base: float | None, rate: float | None) -> float | None:
+def _pct(last: Decimal, base: Decimal | None, rate: Decimal | None) -> Decimal | None:
     if rate is not None:
         return rate * 100
     if base:
@@ -134,108 +126,80 @@ def _pct(last: float, base: float | None, rate: float | None) -> float | None:
     return None
 
 
-# ---- 가짜 모드 (D99) ------------------------------------------------------------
-
-def _fake(listing: ListingSource, market: str, sort: str, fixture: Path = STOCKS_FIXTURE_PATH) -> dict[str, Any] | None:
-    data = json.loads(fixture.read_text(encoding="utf-8"))
-    board = data.get("board", {})
-    if market not in board:
-        return None  # 실패 경로 (unavailable)
-    by_code = {r["code"]: r for r in listing.rows(market)}  # type: ignore[arg-type]
-    src = []
-    for r in board[market]:
-        pct = (r["last"] - r["base"]) / r["base"] * 100
-        src.append((r, float(_round(pct, 2))))
-    if sort == "amount":
-        src.sort(key=lambda x: (-x[0]["amount"], x[0]["code"]))
-    elif sort == "volume":
-        src.sort(key=lambda x: (-x[0]["volume"], x[0]["code"]))
-    elif sort == "gainers":
-        src = sorted((x for x in src if x[1] > 0), key=lambda x: (-x[1], x[0]["code"]))
-    elif sort == "losers":
-        src = sorted((x for x in src if x[1] < 0), key=lambda x: (x[1], x[0]["code"]))
-    rows = []
-    if sort == "cap":
-        priced = {r["code"]: (r, pct) for r, pct in src}
-        items = [(code, float(listing.shares_of(market, code) or 0), float(priced[code][0]["last"]))  # type: ignore[arg-type]
-                 for code in priced if listing.shares_of(market, code)]  # type: ignore[arg-type]
-        for code, sh, _ in cap_order(items):
-            r, pct = priced[code]
-            if keep(market, by_code.get(code), r["volume"]):
-                rows.append(_row(market, by_code[code], r["last"], pct, r["volume"], r["amount"], sh))
-    else:
-        for r, pct in src:
-            listed = by_code.get(r["code"])
-            if keep(market, listed, r["volume"]):
-                shares = listing.shares_of(market, r["code"])  # type: ignore[arg-type]
-                rows.append(_row(market, listed, r["last"], pct, r["volume"], r["amount"], shares))  # type: ignore[arg-type]
-    return {**_shell("ok", market, sort), "as_of": board.get("as_of"), "rows": _top(rows)}
+def _as_of(t: datetime | None, market: str) -> str | None:
+    """기준 시각을 그 시장 현지 시각 ISO로 (예: 2026-12-04T15:30:00+09:00)."""
+    return None if t is None else t.astimezone(TZ[market]).isoformat()
 
 
-# ---- 실제 (토스) -----------------------------------------------------------------
+# ---- 정렬 4개 (순위 기능) -------------------------------------------------------------
 
-def _shares_map(client: toss.TossClient, listing: ListingSource, market: str) -> Callable[[str], float | None]:
+def _shares_map(registry: Registry, src: str, listing: ListingSource, market: str) -> Callable[[str], int | None]:
     if market == "kr":
-        return lambda code: listing.shares_of("kr", code)  # type: ignore[return-value]
-    master = _read_master(client, market)
+        return lambda code: listing.shares_of("kr", code)
+    master = _read_master(registry, src, market)
     shares = master.get("shares", {}) if master else {}
     return lambda code: shares.get(code)
 
 
-def _ranked(client: toss.TossClient, listing: ListingSource, market: str, sort: str) -> dict[str, Any]:
-    result = client.rankings(COUNTRY[market], KIND[sort], 100)  # type: ignore[arg-type]
+def _ranked(registry: Registry, src: str, feed: RankingFeed, listing: ListingSource, market: str,
+            sort: str) -> dict[str, Any]:
+    result = feed.ranking(market, sort)  # type: ignore[arg-type]
     by_code = {r["code"]: r for r in listing.rows(market)}  # type: ignore[arg-type]
-    shares_of = _shares_map(client, listing, market)
+    shares_of = _shares_map(registry, src, listing, market)
     rows = []
-    for it in sorted(result.items, key=lambda i: i.rank):
-        listed = by_code.get(_code(market, it.symbol))
+    for it in sorted(result.rows, key=lambda i: i.rank):
+        listed = by_code.get(it.ref.code)
         if not keep(market, listed, it.volume):
             continue
-        rows.append(_row(market, listed, it.last, _pct(it.last, it.base, it.change_rate), it.volume, it.amount,  # type: ignore[arg-type]
+        rows.append(_row(market, listed, it.last, _pct(it.last, it.base, it.change), it.volume, it.amount,  # type: ignore[arg-type]
                          shares_of(listed["code"])))  # type: ignore[index]
-    return {**_shell("ok", market, sort), "as_of": result.ranked_at, "rows": _top(rows)}
+    return {**_shell("ok", market, sort), "as_of": _as_of(result.as_of, market), "rows": _top(rows)}
 
 
-def _master_path(client: toss.TossClient, market: str) -> Path:
-    return client.data_dir / f"master_{market}.json"
+# ---- 시가총액 탭 (계산, D95) ----------------------------------------------------------
+
+def _master_path(src: str, market: str) -> Path:
+    return DATA_DIR / src / f"master_{market}.json"
 
 
-def _read_master(client: toss.TossClient, market: str) -> dict[str, Any] | None:
+def _read_master(registry: Registry, src: str, market: str) -> dict[str, Any] | None:
+    if not registry.writes_files:
+        return _MASTERS.get((src, registry.owner(src), market))
     try:
-        return json.loads(_master_path(client, market).read_text(encoding="utf-8"))
+        return json.loads(_master_path(src, market).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
 
 
-def _today(market: str) -> str:
-    return datetime.now(TZ[market]).date().isoformat()
+def _today(registry: Registry, market: str) -> date:
+    return registry.now().astimezone(TZ[market]).date()
 
 
-def _master(client: toss.TossClient, listing: ListingSource, market: str) -> dict[str, Any]:
-    """시가총액 후보(하루 1번, D95): 거른 전체에 /prices → 상장주식수 × 현재가 상위 100. 미국은 상장주식수도 여기서."""
-    cached = _read_master(client, market)
-    if cached and cached.get("date") == _today(market):
+def _master(registry: Registry, src: str, listing: ListingSource, market: str) -> dict[str, Any]:
+    """시가총액 후보(하루 1번, D95): 거른 전체에 현재가 → 상장주식수 × 현재가 상위 100. 미국은 상장주식수도 여기서."""
+    today = _today(registry, market).isoformat()
+    cached = _read_master(registry, src, market)
+    if cached and cached.get("date") == today:
         return cached
     rows = [r for r in listing.rows(market) if keep(market, r, None)]  # type: ignore[arg-type]
     codes = [r["code"] for r in rows]
-    shares: dict[str, float] = {}
+    shares: dict[str, int] = {}
     if market == "kr":
         for c in codes:
             n = listing.shares_of("kr", c)
             if n:
-                shares[c] = float(n)
+                shares[c] = n
     else:
-        for i in range(0, len(codes), toss.BATCH):
-            got = client.stocks([_symbol(market, c) for c in codes[i:i + toss.BATCH]])
-            shares.update({_code(market, s): n for s, n in got.items()})
-    priced: list[tuple[str, float, float]] = []
-    with_shares = [c for c in codes if c in shares]
-    for i in range(0, len(with_shares), toss.BATCH):
-        got = client.prices([_symbol(market, c) for c in with_shares[i:i + toss.BATCH]])
-        priced += [(_code(market, s), shares[_code(market, s)], p.last) for s, p in got.items() if _code(market, s) in shares]
+        info = registry.of(src, StockInfoFeed, market).info([Ref(market, c) for c in codes])  # type: ignore[arg-type]
+        shares = {ref.code: i.shares for ref, i in info.items() if i.shares}
+    got = registry.of(src, QuoteFeed, market).quotes([Ref(market, c) for c in codes if c in shares])  # type: ignore[arg-type]
+    priced = [(ref.code, shares[ref.code], q.last) for ref, q in got.items() if ref.code in shares]
     top = [c for c, _, _ in cap_order(priced)[:CAP_CANDIDATES]]
-    master = {"date": _today(market), "top": top, "shares": shares if market == "us" else {}}
-    path = _master_path(client, market)
+    master = {"date": today, "top": top, "shares": shares if market == "us" else {}}
+    if not registry.writes_files:  # 가짜 모드: 메모리만
+        _MASTERS[(src, registry.owner(src), market)] = master
+        return master
+    path = _master_path(src, market)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(f".tmp{os.getpid()}")
     tmp.write_text(json.dumps(master, ensure_ascii=False), encoding="utf-8")
@@ -243,60 +207,68 @@ def _master(client: toss.TossClient, listing: ListingSource, market: str) -> dic
     return master
 
 
-def _cap(client: toss.TossClient, listing: ListingSource, market: str) -> dict[str, Any]:
-    master = _master(client, listing, market)
+def _cap(registry: Registry, src: str, listing: ListingSource, market: str) -> dict[str, Any]:
+    master = _master(registry, src, listing, market)
     by_code = {r["code"]: r for r in listing.rows(market)}  # type: ignore[arg-type]
-    shares_of = _shares_map(client, listing, market)
-    got = client.prices([_symbol(market, c) for c in master["top"]])
+    shares_of = _shares_map(registry, src, listing, market)
+    got = registry.of(src, QuoteFeed, market).quotes([Ref(market, c) for c in master["top"]])  # type: ignore[arg-type]
     items = []
     stamps = []
-    for s, p in got.items():
-        code = _code(market, s)
-        n = shares_of(code)
+    for ref, q in got.items():
+        n = shares_of(ref.code)
         if n:
-            items.append((code, float(n), p.last))
-            if p.timestamp:
-                stamps.append(p.timestamp)
+            items.append((ref.code, n, q.last))
+            if q.at:
+                stamps.append(q.at)
     amounts = {}
-    entry = _CACHE.get((client.client_id, market, "amount"))
+    entry = _CACHE.get((src, registry.owner(src), market, "amount"))
     if entry:
         amounts = {r["code"]: r["amount"] for r in entry.data["rows"]}
+    daily = registry.of(src, DailyFeed, market)
+    since = _today(registry, market) - timedelta(days=CAP_DAYS)
     rows = []
     for code, sh, last in cap_order(items):
         if len(rows) == ROWS:
             break
-        bars = client.candles_1d(_symbol(market, code), 2)
-        prev = bars[-2][4] if len(bars) >= 2 else None
-        volume = bars[-1][5] if bars else None
-        if not keep(market, by_code.get(code), volume):
+        listed = by_code.get(code)
+        if not keep(market, listed, None):
             continue
-        rows.append(_row(market, by_code[code], last, _pct(last, prev, None), volume, amounts.get(code), sh))
-    return {**_shell("ok", market, sort="cap"), "as_of": max(stamps) if stamps else None, "rows": _top(rows)}
+        try:
+            bars = daily.daily(Ref(market, code), since)  # type: ignore[arg-type]
+        except ProviderError as e:  # 그 종목만 빠진다 (부분 결과)
+            log.info("board cap bars unavailable %s/%s: %s", market, code, e)
+            continue
+        prev = bars[-2].close if len(bars) >= 2 else None
+        volume = bars[-1].volume if bars else None
+        if not keep(market, listed, volume):
+            continue
+        amount = amounts.get(code)
+        rows.append(_row(market, listed, last, _pct(last, prev, None), volume,  # type: ignore[arg-type]
+                         None if amount is None else Decimal(str(amount)), sh))
+    return {**_shell("ok", market, sort="cap"), "as_of": _as_of(max(stamps) if stamps else None, market),
+            "rows": _top(rows)}
 
 
 # ---- 화면 하나 -------------------------------------------------------------------
 
-def view(listing: ListingSource, market: Market, sort: str) -> dict[str, Any]:
-    """GET /api/board. 늘 dict (state ok·not_connected·unavailable)."""
-    fake = os.environ.get("AUTOTRADE_PRICES") == "fake"
-    client = None if fake else toss.toss_client()
-    if not fake and client is None:
+def view(listing: ListingSource, registry: Registry, market: Market, sort: str) -> dict[str, Any]:
+    """GET /api/board. 늘 dict (state ok·not_connected·unavailable). 순위를 주는 곳이 없거나(fdr) 키가 없으면
+    not_connected(외부 호출 0). 표 한 장의 값은 순위를 준 출처 하나에서만(D111)."""
+    try:
+        src, feed = registry.get(RankingFeed, market)
+    except (NotConnected, Unsupported):
         return _shell("not_connected", market, sort)
-    key = (FAKE_CLIENT if fake else client.client_id, market, sort)  # type: ignore[union-attr]
+    key = (src, registry.owner(src), market, sort)
     with _lock(key):
         entry = _CACHE.get(key)
         if entry and _now() - entry.at < TTL_S:
             return entry.data
         try:
-            if fake:
-                data = _fake(listing, market, sort)
-                if data is None:
-                    raise toss.TossError("fake: no board")
-            elif sort == "cap":
-                data = _cap(client, listing, market)  # type: ignore[arg-type]
+            if sort == "cap":
+                data = _cap(registry, src, listing, market)
             else:
-                data = _ranked(client, listing, market, sort)  # type: ignore[arg-type]
-        except Exception as e:  # TossError·목록 없음 등 → 직전 값 또는 unavailable
+                data = _ranked(registry, src, feed, listing, market, sort)
+        except Exception as e:  # ProviderError·목록 없음 등 → 직전 값 또는 unavailable
             log.info("board unavailable %s/%s: %s", market, sort, e)
             if entry:
                 return {**entry.data, "stale": True}
@@ -308,18 +280,18 @@ def view(listing: ListingSource, market: Market, sort: str) -> dict[str, Any]:
 def _cached_rows(market: str) -> list[tuple[dict[str, Any], dict[str, Any]]]:
     """지금 표 캐시의 (표, 행). 거래대금 탭이 먼저."""
     with _GUARD:
-        entries = sorted(((k, e) for k, e in _CACHE.items() if k[1] == market), key=lambda ke: ke[0][2] != "amount")
+        entries = sorted(((k, e) for k, e in _CACHE.items() if k[2] == market), key=lambda ke: ke[0][3] != "amount")
     return [(e.data, r) for _, e in entries for r in e.data["rows"]]
 
 
-def preview(listing: ListingSource, quotes: QuoteSource, market: Market, code: str) -> dict[str, Any] | None:
-    """미리보기 (D101): 지금 표 캐시 행에 있는 코드만(아니면 None, 외부 호출 0). 표시용 시세(D79) 마지막 봉 − 3개월."""
+def preview(listing: ListingSource, registry: Registry, market: Market, code: str) -> dict[str, Any] | None:
+    """미리보기 (D101): 지금 표 캐시 행에 있는 코드만(아니면 None, 외부 호출 0). 상세와 같은 일봉 출처, 마지막 봉 − 3개월."""
     if not any(r["code"] == code for _, r in _cached_rows(market)):
         return None
     listed = find(listing, market, code)
     if listed is None:
         return None
-    daily = quotes.daily(stocks.instrument(listed))
+    daily = stocks.daily(registry, listed)
     if not daily:
         return None
     start = chart.range_start(daily[-1][0], PREVIEW_MONTHS)

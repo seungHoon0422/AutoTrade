@@ -1,0 +1,1638 @@
+{
+ "_note": "토스 Open API 스펙(openapi.json) 응답 example 발췌 — 테스트 픽스처. 실제 값 아님.",
+ "paths": {
+  "POST /oauth2/token": {
+   "200": {
+    "default": {
+     "access_token": "eyJraWQiOiIyMDI2LTA0LTAxLWtleSIsImFsZyI6IlJTMjU2In0.eyJzdWIiOiJjXzAxSFhZWiJ9...",
+     "token_type": "Bearer",
+     "expires_in": 86400
+    }
+   },
+   "400": {
+    "missingClientSecret": {
+     "error": "invalid_request",
+     "error_description": "OAuth 2.0 Parameter: client_secret"
+    },
+    "missingGrantType": {
+     "error": "invalid_request",
+     "error_description": "OAuth 2.0 Parameter: grant_type"
+    },
+    "malformedCredentials": {
+     "error": "invalid_request",
+     "error_description": "Malformed client authentication: check Authorization header or client_id/client_secret/code_verifier parameters"
+    },
+    "unsupportedGrantType": {
+     "error": "unsupported_grant_type",
+     "error_description": "OAuth 2.0 Parameter: grant_type"
+    }
+   },
+   "401": {
+    "default": {
+     "error": "invalid_client",
+     "error_description": "Client authentication failed."
+    }
+   },
+   "403": {
+    "default": {
+     "error": "access_denied",
+     "error_description": "IP address not allowed"
+    }
+   },
+   "429": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "rate-limit-exceeded",
+      "message": "요청 한도를 초과했습니다. 잠시 후 다시 시도해 주세요."
+     }
+    }
+   }
+  },
+  "GET /api/v1/prices": {
+   "200": {
+    "krStock": {
+     "result": [
+      {
+       "symbol": "005930",
+       "timestamp": "2026-03-25T09:30:00.123+09:00",
+       "lastPrice": "72000",
+       "currency": "KRW"
+      }
+     ]
+    },
+    "usStock": {
+     "result": [
+      {
+       "symbol": "AAPL",
+       "timestamp": "2026-03-25T22:30:00.456+09:00",
+       "lastPrice": "185.70",
+       "currency": "USD"
+      }
+     ]
+    }
+   },
+   "400": {
+    "invalidBatchSize": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "invalid-request",
+      "message": "요청이 올바르지 않습니다.",
+      "data": {
+       "field": "symbols",
+       "constraint": {
+        "min": 1,
+        "max": 200
+       }
+      }
+     }
+    }
+   },
+   "404": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "stock-not-found",
+      "message": "종목을 찾을 수 없습니다."
+     }
+    }
+   },
+   "429": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "rate-limit-exceeded",
+      "message": "요청 한도를 초과했습니다. 잠시 후 다시 시도해 주세요."
+     }
+    }
+   },
+   "500": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "internal-error",
+      "message": "처리 중 문제가 생겼어요. 잠시 후 다시 시도해주세요."
+     }
+    }
+   }
+  },
+  "GET /api/v1/price-limits": {
+   "200": {
+    "krStock": {
+     "result": {
+      "timestamp": "2026-03-25T09:30:00.123+09:00",
+      "upperLimitPrice": "93000",
+      "lowerLimitPrice": "50400",
+      "currency": "KRW"
+     }
+    },
+    "usStock": {
+     "result": {
+      "timestamp": "2026-03-25T22:30:00.456+09:00",
+      "upperLimitPrice": null,
+      "lowerLimitPrice": null,
+      "currency": "USD"
+     }
+    }
+   },
+   "404": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "stock-not-found",
+      "message": "종목을 찾을 수 없습니다."
+     }
+    }
+   },
+   "429": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "rate-limit-exceeded",
+      "message": "요청 한도를 초과했습니다. 잠시 후 다시 시도해 주세요."
+     }
+    }
+   },
+   "500": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "internal-error",
+      "message": "처리 중 문제가 생겼어요. 잠시 후 다시 시도해주세요."
+     }
+    }
+   }
+  },
+  "GET /api/v1/candles": {
+   "200": {
+    "dailyCandles": {
+     "result": {
+      "candles": [
+       {
+        "timestamp": "2026-03-25T00:00:00+09:00",
+        "openPrice": "71600",
+        "highPrice": "72300",
+        "lowPrice": "71500",
+        "closePrice": "72000",
+        "volume": "3521000",
+        "currency": "KRW"
+       },
+       {
+        "timestamp": "2026-03-24T00:00:00+09:00",
+        "openPrice": "71200",
+        "highPrice": "71800",
+        "lowPrice": "71000",
+        "closePrice": "71600",
+        "volume": "2984000",
+        "currency": "KRW"
+       }
+      ],
+      "nextBefore": "2026-03-24T00:00:00+09:00"
+     }
+    },
+    "minuteCandles": {
+     "result": {
+      "candles": [
+       {
+        "timestamp": "2026-03-25T09:32:00+09:00",
+        "openPrice": "72000",
+        "highPrice": "72100",
+        "lowPrice": "71950",
+        "closePrice": "72050",
+        "volume": "15200",
+        "currency": "KRW"
+       },
+       {
+        "timestamp": "2026-03-25T09:31:00+09:00",
+        "openPrice": "71950",
+        "highPrice": "72050",
+        "lowPrice": "71900",
+        "closePrice": "72000",
+        "volume": "18400",
+        "currency": "KRW"
+       }
+      ],
+      "nextBefore": "2026-03-25T09:31:00+09:00"
+     }
+    },
+    "lastPage": {
+     "result": {
+      "candles": [
+       {
+        "timestamp": "2026-03-20T00:00:00+09:00",
+        "openPrice": "70800",
+        "highPrice": "71200",
+        "lowPrice": "70500",
+        "closePrice": "71000",
+        "volume": "2112000",
+        "currency": "KRW"
+       }
+      ],
+      "nextBefore": null
+     }
+    }
+   },
+   "400": {
+    "unsupportedCandleInterval": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "invalid-request",
+      "message": "지원하지 않는 캔들 주기입니다.",
+      "data": {
+       "field": "interval",
+       "allowedValues": [
+        "1m",
+        "1d"
+       ]
+      }
+     }
+    }
+   },
+   "404": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "stock-not-found",
+      "message": "종목을 찾을 수 없습니다."
+     }
+    }
+   },
+   "429": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "rate-limit-exceeded",
+      "message": "요청 한도를 초과했습니다. 잠시 후 다시 시도해 주세요."
+     }
+    }
+   },
+   "500": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "internal-error",
+      "message": "처리 중 문제가 생겼어요. 잠시 후 다시 시도해주세요."
+     }
+    }
+   }
+  },
+  "GET /api/v1/stocks": {
+   "200": {
+    "multiple": {
+     "result": [
+      {
+       "symbol": "005930",
+       "name": "삼성전자",
+       "englishName": "SamsungElec",
+       "isinCode": "KR7005930003",
+       "market": "KOSPI",
+       "securityType": "STOCK",
+       "isCommonShare": true,
+       "status": "ACTIVE",
+       "currency": "KRW",
+       "listDate": "1975-06-11",
+       "delistDate": null,
+       "sharesOutstanding": "5919637922",
+       "leverageFactor": null,
+       "koreanMarketDetail": {
+        "liquidationTrading": false,
+        "nxtSupported": true,
+        "krxTradingSuspended": false,
+        "nxtTradingSuspended": false
+       }
+      },
+      {
+       "symbol": "AAPL",
+       "name": "애플",
+       "englishName": "APPLE INC",
+       "isinCode": "US0378331005",
+       "market": "NASDAQ",
+       "securityType": "STOCK",
+       "isCommonShare": true,
+       "status": "ACTIVE",
+       "currency": "USD",
+       "listDate": "1980-12-12",
+       "delistDate": null,
+       "sharesOutstanding": "14702703000",
+       "leverageFactor": null,
+       "koreanMarketDetail": null
+      }
+     ]
+    },
+    "krxStock": {
+     "result": [
+      {
+       "symbol": "005930",
+       "name": "삼성전자",
+       "englishName": "SamsungElec",
+       "isinCode": "KR7005930003",
+       "market": "KOSPI",
+       "securityType": "STOCK",
+       "isCommonShare": true,
+       "status": "ACTIVE",
+       "currency": "KRW",
+       "listDate": "1975-06-11",
+       "delistDate": null,
+       "sharesOutstanding": "5919637922",
+       "leverageFactor": null,
+       "koreanMarketDetail": {
+        "liquidationTrading": false,
+        "nxtSupported": true,
+        "krxTradingSuspended": false,
+        "nxtTradingSuspended": false
+       }
+      }
+     ]
+    },
+    "usStock": {
+     "result": [
+      {
+       "symbol": "AAPL",
+       "name": "애플",
+       "englishName": "APPLE INC",
+       "isinCode": "US0378331005",
+       "market": "NASDAQ",
+       "securityType": "STOCK",
+       "isCommonShare": true,
+       "status": "ACTIVE",
+       "currency": "USD",
+       "listDate": "1980-12-12",
+       "delistDate": null,
+       "sharesOutstanding": "14702703000",
+       "leverageFactor": null,
+       "koreanMarketDetail": null
+      }
+     ]
+    },
+    "etf": {
+     "result": [
+      {
+       "symbol": "069500",
+       "name": "KODEX 200",
+       "isinCode": "KR7069500007",
+       "market": "KOSPI",
+       "securityType": "ETF",
+       "isCommonShare": true,
+       "status": "ACTIVE",
+       "currency": "KRW",
+       "listDate": "2002-10-14",
+       "delistDate": null,
+       "sharesOutstanding": "208050000",
+       "leverageFactor": "1",
+       "koreanMarketDetail": {
+        "liquidationTrading": false,
+        "nxtSupported": false,
+        "krxTradingSuspended": false,
+        "nxtTradingSuspended": null
+       }
+      }
+     ]
+    }
+   },
+   "400": {
+    "tooManySymbols": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "invalid-request",
+      "message": "요청이 올바르지 않습니다.",
+      "data": {
+       "field": "symbols",
+       "constraint": {
+        "min": 1,
+        "max": 200
+       }
+      }
+     }
+    }
+   },
+   "401": {
+    "invalidToken": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "invalid-token",
+      "message": "유효하지 않은 토큰입니다."
+     }
+    },
+    "expiredToken": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "expired-token",
+      "message": "토큰이 만료되었습니다."
+     }
+    },
+    "tokenRevoked": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "token-revoked",
+      "message": "새로 발급된 토큰으로 대체되어 더 이상 유효하지 않은 토큰입니다. 최신 토큰으로 다시 시도해 주세요."
+     }
+    },
+    "loginUserNotFound": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "login-user-not-found",
+      "message": "로그인 정보를 찾을 수 없습니다."
+     }
+    }
+   },
+   "403": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "forbidden",
+      "message": "요청에 필요한 권한이 부족합니다."
+     }
+    }
+   },
+   "429": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "rate-limit-exceeded",
+      "message": "요청 한도를 초과했습니다. 잠시 후 다시 시도해 주세요."
+     }
+    }
+   },
+   "500": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "internal-error",
+      "message": "처리 중 문제가 생겼어요. 잠시 후 다시 시도해주세요."
+     }
+    }
+   }
+  },
+  "GET /api/v1/stocks/all": {
+   "200": {
+    "kospi": {
+     "result": [
+      {
+       "symbol": "005930",
+       "name": "삼성전자",
+       "securityType": "STOCK",
+       "isCommonShare": true,
+       "isinCode": "KR7005930003"
+      },
+      {
+       "symbol": "069500",
+       "name": "KODEX 200",
+       "securityType": "ETF",
+       "isCommonShare": true,
+       "isinCode": "KR7069500007"
+      }
+     ]
+    },
+    "nasdaq": {
+     "result": [
+      {
+       "symbol": "AAPL",
+       "name": "애플",
+       "securityType": "STOCK",
+       "isCommonShare": true,
+       "isinCode": "US0378331005"
+      }
+     ]
+    }
+   },
+   "400": {
+    "invalidMarket": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "invalid-request",
+      "message": "유효하지 않은 market 입니다. KOSPI, KOSDAQ, NYSE, NASDAQ, AMEX, KR_ETC, US_ETC 만 허용됩니다.",
+      "data": {
+       "field": "market",
+       "allowedValues": [
+        "KOSPI",
+        "KOSDAQ",
+        "NYSE",
+        "NASDAQ",
+        "AMEX",
+        "KR_ETC",
+        "US_ETC"
+       ]
+      }
+     }
+    }
+   },
+   "401": {
+    "invalidToken": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "invalid-token",
+      "message": "유효하지 않은 토큰입니다."
+     }
+    },
+    "expiredToken": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "expired-token",
+      "message": "토큰이 만료되었습니다."
+     }
+    },
+    "tokenRevoked": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "token-revoked",
+      "message": "새로 발급된 토큰으로 대체되어 더 이상 유효하지 않은 토큰입니다. 최신 토큰으로 다시 시도해 주세요."
+     }
+    },
+    "loginUserNotFound": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "login-user-not-found",
+      "message": "로그인 정보를 찾을 수 없습니다."
+     }
+    }
+   },
+   "403": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "forbidden",
+      "message": "요청에 필요한 권한이 부족합니다."
+     }
+    }
+   },
+   "429": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "rate-limit-exceeded",
+      "message": "요청 한도를 초과했습니다. 잠시 후 다시 시도해 주세요."
+     }
+    }
+   },
+   "500": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "internal-error",
+      "message": "처리 중 문제가 생겼어요. 잠시 후 다시 시도해주세요."
+     }
+    }
+   }
+  },
+  "GET /api/v1/stocks/{symbol}/warnings": {
+   "200": {
+    "withWarnings": {
+     "result": [
+      {
+       "warningType": "OVERHEATED",
+       "exchange": "KRX",
+       "startDate": "2026-03-20",
+       "endDate": "2026-03-27"
+      },
+      {
+       "warningType": "VI_STATIC",
+       "exchange": "KRX",
+       "startDate": "2026-03-26",
+       "endDate": null
+      }
+     ]
+    },
+    "noWarnings": {
+     "result": []
+    }
+   },
+   "401": {
+    "invalidToken": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "invalid-token",
+      "message": "유효하지 않은 토큰입니다."
+     }
+    },
+    "expiredToken": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "expired-token",
+      "message": "토큰이 만료되었습니다."
+     }
+    },
+    "tokenRevoked": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "token-revoked",
+      "message": "새로 발급된 토큰으로 대체되어 더 이상 유효하지 않은 토큰입니다. 최신 토큰으로 다시 시도해 주세요."
+     }
+    },
+    "loginUserNotFound": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "login-user-not-found",
+      "message": "로그인 정보를 찾을 수 없습니다."
+     }
+    }
+   },
+   "403": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "forbidden",
+      "message": "요청에 필요한 권한이 부족합니다."
+     }
+    }
+   },
+   "404": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "stock-not-found",
+      "message": "종목을 찾을 수 없습니다."
+     }
+    }
+   },
+   "429": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "rate-limit-exceeded",
+      "message": "요청 한도를 초과했습니다. 잠시 후 다시 시도해 주세요."
+     }
+    }
+   },
+   "500": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "internal-error",
+      "message": "처리 중 문제가 생겼어요. 잠시 후 다시 시도해주세요."
+     }
+    }
+   }
+  },
+  "GET /api/v1/stocks/{symbol}/investor-trading": {
+   "200": {
+    "daily": {
+     "result": {
+      "nextUntil": "2026-07-15",
+      "records": [
+       {
+        "date": "2026-07-17",
+        "updatedAt": "2026-07-17T14:35:08+09:00",
+        "individual": null,
+        "foreigner": {
+         "buyVolume": "2105300",
+         "sellVolume": "1985400",
+         "netBuyVolume": "119900"
+        },
+        "institution": {
+         "buyVolume": "910200",
+         "sellVolume": "1023400",
+         "netBuyVolume": "-113200",
+         "breakdown": null
+        },
+        "otherCorporation": null,
+        "foreignerHolding": null,
+        "cfd": null
+       },
+       {
+        "date": "2026-07-16",
+        "updatedAt": "2026-07-17T09:12:43+09:00",
+        "individual": {
+         "buyVolume": "8412300",
+         "sellVolume": "8120450",
+         "netBuyVolume": "291850"
+        },
+        "foreigner": {
+         "buyVolume": "4210500",
+         "sellVolume": "4530200",
+         "netBuyVolume": "-319700"
+        },
+        "institution": {
+         "buyVolume": "1953200",
+         "sellVolume": "1915300",
+         "netBuyVolume": "37900",
+         "breakdown": {
+          "financialInvestment": {
+           "buyVolume": "1203400",
+           "sellVolume": "1150200",
+           "netBuyVolume": "53200"
+          },
+          "insurance": {
+           "buyVolume": "45000",
+           "sellVolume": "52300",
+           "netBuyVolume": "-7300"
+          },
+          "trust": {
+           "buyVolume": "120500",
+           "sellVolume": "98700",
+           "netBuyVolume": "21800"
+          },
+          "privateEquityFund": {
+           "buyVolume": "210300",
+           "sellVolume": "187600",
+           "netBuyVolume": "22700"
+          },
+          "bank": {
+           "buyVolume": "15200",
+           "sellVolume": "12400",
+           "netBuyVolume": "2800"
+          },
+          "otherFinancialInstitution": {
+           "buyVolume": "8700",
+           "sellVolume": "11300",
+           "netBuyVolume": "-2600"
+          },
+          "pensionFund": {
+           "buyVolume": "350100",
+           "sellVolume": "402800",
+           "netBuyVolume": "-52700"
+          }
+         }
+        },
+        "otherCorporation": {
+         "buyVolume": "98200",
+         "sellVolume": "112400",
+         "netBuyVolume": "-14200"
+        },
+        "foreignerHolding": {
+         "holdingQuantity": "3012456789",
+         "limitQuantity": "5919637922",
+         "holdingRate": "0.5089"
+        },
+        "cfd": {
+         "buyBalanceQuantity": "1250000",
+         "buyBalanceRate": "0.0002",
+         "sellBalanceQuantity": "890000",
+         "sellBalanceRate": "0.0001"
+        }
+       }
+      ]
+     }
+    },
+    "noData": {
+     "result": {
+      "nextUntil": null,
+      "records": []
+     }
+    }
+   },
+   "400": {
+    "unsupportedMarket": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "unsupported-market",
+      "message": "지원하지 않는 시장의 종목입니다.",
+      "data": {
+       "field": "symbol",
+       "allowedConditions": {
+        "marketCountry": [
+         "KR"
+        ]
+       }
+      }
+     }
+    },
+    "invalidCount": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "invalid-request",
+      "message": "요청이 올바르지 않습니다.",
+      "data": {
+       "field": "count",
+       "constraint": {
+        "min": 1,
+        "max": 100
+       }
+      }
+     }
+    }
+   },
+   "401": {
+    "invalidToken": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "invalid-token",
+      "message": "유효하지 않은 토큰입니다."
+     }
+    },
+    "expiredToken": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "expired-token",
+      "message": "토큰이 만료되었습니다."
+     }
+    },
+    "tokenRevoked": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "token-revoked",
+      "message": "새로 발급된 토큰으로 대체되어 더 이상 유효하지 않은 토큰입니다. 최신 토큰으로 다시 시도해 주세요."
+     }
+    },
+    "loginUserNotFound": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "login-user-not-found",
+      "message": "로그인 정보를 찾을 수 없습니다."
+     }
+    }
+   },
+   "403": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "forbidden",
+      "message": "요청에 필요한 권한이 부족합니다."
+     }
+    }
+   },
+   "404": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "stock-not-found",
+      "message": "종목을 찾을 수 없습니다."
+     }
+    }
+   },
+   "429": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "rate-limit-exceeded",
+      "message": "요청 한도를 초과했습니다. 잠시 후 다시 시도해 주세요."
+     }
+    }
+   },
+   "500": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "internal-error",
+      "message": "처리 중 문제가 생겼어요. 잠시 후 다시 시도해주세요."
+     }
+    }
+   }
+  },
+  "GET /api/v1/exchange-rate": {
+   "200": {
+    "usdToKrwUp": {
+     "result": {
+      "baseCurrency": "USD",
+      "quoteCurrency": "KRW",
+      "rate": "1380.5",
+      "midRate": "1375",
+      "basisPoint": "40",
+      "rateChangeType": "UP",
+      "validFrom": "2026-03-25T09:30:00+09:00",
+      "validUntil": "2026-03-25T09:31:00+09:00"
+     }
+    },
+    "usdToKrwDown": {
+     "result": {
+      "baseCurrency": "USD",
+      "quoteCurrency": "KRW",
+      "rate": "1372.3",
+      "midRate": "1375",
+      "basisPoint": "-19.6",
+      "rateChangeType": "DOWN",
+      "validFrom": "2026-03-25T09:30:00+09:00",
+      "validUntil": "2026-03-25T09:31:00+09:00"
+     }
+    }
+   },
+   "400": {
+    "unsupportedCurrency": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "invalid-request",
+      "message": "지원하지 않는 통화입니다.",
+      "data": {
+       "field": "baseCurrency",
+       "allowedValues": [
+        "KRW",
+        "USD"
+       ]
+      }
+     }
+    },
+    "sameCurrency": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "invalid-request",
+      "message": "기준 통화와 상대 통화가 같을 수 없습니다.",
+      "data": {
+       "field": "baseCurrency,quoteCurrency"
+      }
+     }
+    }
+   },
+   "404": {
+    "exchangeRateNotFound": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "exchange-rate-not-found",
+      "message": "요청한 시점의 환율 정보가 없습니다."
+     }
+    }
+   },
+   "429": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "rate-limit-exceeded",
+      "message": "요청 한도를 초과했습니다. 잠시 후 다시 시도해 주세요."
+     }
+    }
+   },
+   "500": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "internal-error",
+      "message": "처리 중 문제가 생겼어요. 잠시 후 다시 시도해주세요."
+     }
+    }
+   }
+  },
+  "GET /api/v1/market-calendar/KR": {
+   "200": {
+    "businessDay": {
+     "result": {
+      "today": {
+       "date": "2026-03-25",
+       "integrated": {
+        "preMarket": {
+         "startTime": "2026-03-25T08:00:00+09:00",
+         "singlePriceAuctionStartTime": "2026-03-25T08:50:00+09:00",
+         "endTime": "2026-03-25T09:00:00+09:00"
+        },
+        "regularMarket": {
+         "startTime": "2026-03-25T09:00:00+09:00",
+         "singlePriceAuctionStartTime": "2026-03-25T15:20:00+09:00",
+         "endTime": "2026-03-25T15:30:00+09:00"
+        },
+        "afterMarket": {
+         "startTime": "2026-03-25T15:30:00+09:00",
+         "singlePriceAuctionEndTime": "2026-03-25T15:40:00+09:00",
+         "endTime": "2026-03-25T20:00:00+09:00"
+        }
+       }
+      },
+      "previousBusinessDay": {
+       "date": "2026-03-24",
+       "integrated": {
+        "preMarket": {
+         "startTime": "2026-03-24T08:00:00+09:00",
+         "singlePriceAuctionStartTime": "2026-03-24T08:50:00+09:00",
+         "endTime": "2026-03-24T09:00:00+09:00"
+        },
+        "regularMarket": {
+         "startTime": "2026-03-24T09:00:00+09:00",
+         "singlePriceAuctionStartTime": "2026-03-24T15:20:00+09:00",
+         "endTime": "2026-03-24T15:30:00+09:00"
+        },
+        "afterMarket": {
+         "startTime": "2026-03-24T15:30:00+09:00",
+         "singlePriceAuctionEndTime": "2026-03-24T15:40:00+09:00",
+         "endTime": "2026-03-24T20:00:00+09:00"
+        }
+       }
+      },
+      "nextBusinessDay": {
+       "date": "2026-03-26",
+       "integrated": {
+        "preMarket": {
+         "startTime": "2026-03-26T08:00:00+09:00",
+         "singlePriceAuctionStartTime": "2026-03-26T08:50:00+09:00",
+         "endTime": "2026-03-26T09:00:00+09:00"
+        },
+        "regularMarket": {
+         "startTime": "2026-03-26T09:00:00+09:00",
+         "singlePriceAuctionStartTime": "2026-03-26T15:20:00+09:00",
+         "endTime": "2026-03-26T15:30:00+09:00"
+        },
+        "afterMarket": {
+         "startTime": "2026-03-26T15:30:00+09:00",
+         "singlePriceAuctionEndTime": "2026-03-26T15:40:00+09:00",
+         "endTime": "2026-03-26T20:00:00+09:00"
+        }
+       }
+      }
+     }
+    },
+    "holidayToday": {
+     "result": {
+      "today": {
+       "date": "2026-05-05",
+       "integrated": null
+      },
+      "previousBusinessDay": {
+       "date": "2026-05-04",
+       "integrated": {
+        "preMarket": {
+         "startTime": "2026-05-04T08:00:00+09:00",
+         "singlePriceAuctionStartTime": "2026-05-04T08:50:00+09:00",
+         "endTime": "2026-05-04T09:00:00+09:00"
+        },
+        "regularMarket": {
+         "startTime": "2026-05-04T09:00:00+09:00",
+         "singlePriceAuctionStartTime": "2026-05-04T15:20:00+09:00",
+         "endTime": "2026-05-04T15:30:00+09:00"
+        },
+        "afterMarket": {
+         "startTime": "2026-05-04T15:30:00+09:00",
+         "singlePriceAuctionEndTime": "2026-05-04T15:40:00+09:00",
+         "endTime": "2026-05-04T20:00:00+09:00"
+        }
+       }
+      },
+      "nextBusinessDay": {
+       "date": "2026-05-06",
+       "integrated": {
+        "preMarket": {
+         "startTime": "2026-05-06T08:00:00+09:00",
+         "singlePriceAuctionStartTime": "2026-05-06T08:50:00+09:00",
+         "endTime": "2026-05-06T09:00:00+09:00"
+        },
+        "regularMarket": {
+         "startTime": "2026-05-06T09:00:00+09:00",
+         "singlePriceAuctionStartTime": "2026-05-06T15:20:00+09:00",
+         "endTime": "2026-05-06T15:30:00+09:00"
+        },
+        "afterMarket": {
+         "startTime": "2026-05-06T15:30:00+09:00",
+         "singlePriceAuctionEndTime": "2026-05-06T15:40:00+09:00",
+         "endTime": "2026-05-06T20:00:00+09:00"
+        }
+       }
+      }
+     }
+    },
+    "nxtPreMarketHoliday": {
+     "result": {
+      "today": {
+       "date": "2026-03-25",
+       "integrated": {
+        "preMarket": null,
+        "regularMarket": {
+         "startTime": "2026-03-25T09:00:00+09:00",
+         "singlePriceAuctionStartTime": "2026-03-25T15:20:00+09:00",
+         "endTime": "2026-03-25T15:30:00+09:00"
+        },
+        "afterMarket": {
+         "startTime": "2026-03-25T15:30:00+09:00",
+         "singlePriceAuctionEndTime": "2026-03-25T15:40:00+09:00",
+         "endTime": "2026-03-25T20:00:00+09:00"
+        }
+       }
+      },
+      "previousBusinessDay": {
+       "date": "2026-03-24",
+       "integrated": {
+        "preMarket": {
+         "startTime": "2026-03-24T08:00:00+09:00",
+         "singlePriceAuctionStartTime": "2026-03-24T08:50:00+09:00",
+         "endTime": "2026-03-24T09:00:00+09:00"
+        },
+        "regularMarket": {
+         "startTime": "2026-03-24T09:00:00+09:00",
+         "singlePriceAuctionStartTime": "2026-03-24T15:20:00+09:00",
+         "endTime": "2026-03-24T15:30:00+09:00"
+        },
+        "afterMarket": {
+         "startTime": "2026-03-24T15:30:00+09:00",
+         "singlePriceAuctionEndTime": "2026-03-24T15:40:00+09:00",
+         "endTime": "2026-03-24T20:00:00+09:00"
+        }
+       }
+      },
+      "nextBusinessDay": {
+       "date": "2026-03-26",
+       "integrated": {
+        "preMarket": {
+         "startTime": "2026-03-26T08:00:00+09:00",
+         "singlePriceAuctionStartTime": "2026-03-26T08:50:00+09:00",
+         "endTime": "2026-03-26T09:00:00+09:00"
+        },
+        "regularMarket": {
+         "startTime": "2026-03-26T09:00:00+09:00",
+         "singlePriceAuctionStartTime": "2026-03-26T15:20:00+09:00",
+         "endTime": "2026-03-26T15:30:00+09:00"
+        },
+        "afterMarket": {
+         "startTime": "2026-03-26T15:30:00+09:00",
+         "singlePriceAuctionEndTime": "2026-03-26T15:40:00+09:00",
+         "endTime": "2026-03-26T20:00:00+09:00"
+        }
+       }
+      }
+     }
+    }
+   },
+   "400": {
+    "unsupportedDate": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "unsupported-date",
+      "message": "요청한 조회 일자를 지원하지 않습니다.",
+      "data": {
+       "field": "date"
+      }
+     }
+    }
+   },
+   "429": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "rate-limit-exceeded",
+      "message": "요청 한도를 초과했습니다. 잠시 후 다시 시도해 주세요."
+     }
+    }
+   },
+   "500": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "internal-error",
+      "message": "처리 중 문제가 생겼어요. 잠시 후 다시 시도해주세요."
+     }
+    }
+   }
+  },
+  "GET /api/v1/market-calendar/US": {
+   "200": {
+    "businessDay": {
+     "result": {
+      "today": {
+       "date": "2026-03-25",
+       "dayMarket": {
+        "startTime": "2026-03-25T09:00:00+09:00",
+        "endTime": "2026-03-25T16:50:00+09:00"
+       },
+       "preMarket": {
+        "startTime": "2026-03-25T17:00:00+09:00",
+        "endTime": "2026-03-25T22:30:00+09:00"
+       },
+       "regularMarket": {
+        "startTime": "2026-03-25T22:30:00+09:00",
+        "endTime": "2026-03-26T05:00:00+09:00"
+       },
+       "afterMarket": {
+        "startTime": "2026-03-26T05:00:00+09:00",
+        "endTime": "2026-03-26T07:00:00+09:00"
+       }
+      },
+      "previousBusinessDay": {
+       "date": "2026-03-24",
+       "dayMarket": {
+        "startTime": "2026-03-24T09:00:00+09:00",
+        "endTime": "2026-03-24T16:50:00+09:00"
+       },
+       "preMarket": {
+        "startTime": "2026-03-24T17:00:00+09:00",
+        "endTime": "2026-03-24T22:30:00+09:00"
+       },
+       "regularMarket": {
+        "startTime": "2026-03-24T22:30:00+09:00",
+        "endTime": "2026-03-25T05:00:00+09:00"
+       },
+       "afterMarket": {
+        "startTime": "2026-03-25T05:00:00+09:00",
+        "endTime": "2026-03-25T07:00:00+09:00"
+       }
+      },
+      "nextBusinessDay": {
+       "date": "2026-03-26",
+       "dayMarket": {
+        "startTime": "2026-03-26T09:00:00+09:00",
+        "endTime": "2026-03-26T16:50:00+09:00"
+       },
+       "preMarket": {
+        "startTime": "2026-03-26T17:00:00+09:00",
+        "endTime": "2026-03-26T22:30:00+09:00"
+       },
+       "regularMarket": {
+        "startTime": "2026-03-26T22:30:00+09:00",
+        "endTime": "2026-03-27T05:00:00+09:00"
+       },
+       "afterMarket": {
+        "startTime": "2026-03-27T05:00:00+09:00",
+        "endTime": "2026-03-27T07:00:00+09:00"
+       }
+      }
+     }
+    },
+    "holidayToday": {
+     "result": {
+      "today": {
+       "date": "2026-07-03",
+       "dayMarket": null,
+       "preMarket": null,
+       "regularMarket": null,
+       "afterMarket": null
+      },
+      "previousBusinessDay": {
+       "date": "2026-07-02",
+       "dayMarket": {
+        "startTime": "2026-07-02T09:00:00+09:00",
+        "endTime": "2026-07-02T16:50:00+09:00"
+       },
+       "preMarket": {
+        "startTime": "2026-07-02T17:00:00+09:00",
+        "endTime": "2026-07-02T22:30:00+09:00"
+       },
+       "regularMarket": {
+        "startTime": "2026-07-02T22:30:00+09:00",
+        "endTime": "2026-07-03T05:00:00+09:00"
+       },
+       "afterMarket": {
+        "startTime": "2026-07-03T05:00:00+09:00",
+        "endTime": "2026-07-03T07:00:00+09:00"
+       }
+      },
+      "nextBusinessDay": {
+       "date": "2026-07-06",
+       "dayMarket": {
+        "startTime": "2026-07-06T09:00:00+09:00",
+        "endTime": "2026-07-06T16:50:00+09:00"
+       },
+       "preMarket": {
+        "startTime": "2026-07-06T17:00:00+09:00",
+        "endTime": "2026-07-06T22:30:00+09:00"
+       },
+       "regularMarket": {
+        "startTime": "2026-07-06T22:30:00+09:00",
+        "endTime": "2026-07-07T05:00:00+09:00"
+       },
+       "afterMarket": {
+        "startTime": "2026-07-07T05:00:00+09:00",
+        "endTime": "2026-07-07T07:00:00+09:00"
+       }
+      }
+     }
+    }
+   },
+   "429": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "rate-limit-exceeded",
+      "message": "요청 한도를 초과했습니다. 잠시 후 다시 시도해 주세요."
+     }
+    }
+   },
+   "500": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "internal-error",
+      "message": "처리 중 문제가 생겼어요. 잠시 후 다시 시도해주세요."
+     }
+    }
+   }
+  },
+  "GET /api/v1/rankings": {
+   "200": {
+    "marketTradingAmount": {
+     "result": {
+      "rankedAt": "2026-06-10T14:30:00+09:00",
+      "rankings": [
+       {
+        "rank": 1,
+        "symbol": "005930",
+        "currency": "KRW",
+        "price": {
+         "lastPrice": "56500",
+         "basePrice": "55800",
+         "changeRate": "0.0125"
+        },
+        "tradingVolume": "18432100",
+        "tradingAmount": "1041436650000"
+       },
+       {
+        "rank": 2,
+        "symbol": "000660",
+        "currency": "KRW",
+        "price": {
+         "lastPrice": "192500",
+         "basePrice": "190000",
+         "changeRate": "0.0131"
+        },
+        "tradingVolume": "4821300",
+        "tradingAmount": "927910250000"
+       }
+      ]
+     }
+    },
+    "tossSecuritiesTradingVolume": {
+     "result": {
+      "rankedAt": "2026-06-10T14:30:00+09:00",
+      "rankings": [
+       {
+        "rank": 1,
+        "symbol": "NVDA",
+        "currency": "USD",
+        "price": {
+         "lastPrice": "131.38",
+         "basePrice": "128.45",
+         "changeRate": "0.0228"
+        },
+        "tradingVolume": "342100",
+        "tradingAmount": "44942580"
+       },
+       {
+        "rank": 2,
+        "symbol": "TSLA",
+        "currency": "USD",
+        "price": {
+         "lastPrice": "248.5",
+         "basePrice": "251.2",
+         "changeRate": "-0.0107"
+        },
+        "tradingVolume": "218500",
+        "tradingAmount": "54296250"
+       }
+      ]
+     }
+    },
+    "topGainers": {
+     "result": {
+      "rankedAt": "2026-06-10T14:30:00+09:00",
+      "rankings": [
+       {
+        "rank": 1,
+        "symbol": "247540",
+        "currency": "KRW",
+        "price": {
+         "lastPrice": "87400",
+         "basePrice": "71200",
+         "changeRate": "0.2275"
+        },
+        "tradingVolume": "3241800",
+        "tradingAmount": "283333320000"
+       }
+      ]
+     }
+    },
+    "emptyRankings": {
+     "result": {
+      "rankedAt": null,
+      "rankings": []
+     }
+    }
+   },
+   "400": {
+    "invalidType": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "invalid-request",
+      "message": "요청이 올바르지 않습니다.",
+      "data": {
+       "field": "type",
+       "allowedValues": [
+        "MARKET_TRADING_AMOUNT",
+        "MARKET_TRADING_VOLUME",
+        "TOP_GAINERS",
+        "TOP_LOSERS",
+        "TOSS_SECURITIES_TRADING_AMOUNT",
+        "TOSS_SECURITIES_TRADING_VOLUME"
+       ]
+      }
+     }
+    },
+    "invalidCount": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "invalid-request",
+      "message": "요청이 올바르지 않습니다.",
+      "data": {
+       "field": "count",
+       "constraint": {
+        "min": 1,
+        "max": 100
+       }
+      }
+     }
+    },
+    "unsupportedRankingDuration": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "unsupported-ranking-duration",
+      "message": "지원하지 않는 랭킹 기간입니다.",
+      "data": {
+       "field": "duration",
+       "allowedValues": [
+        "1d",
+        "1w",
+        "1mo",
+        "3mo",
+        "6mo",
+        "1y"
+       ]
+      }
+     }
+    }
+   },
+   "429": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "rate-limit-exceeded",
+      "message": "요청 한도를 초과했습니다. 잠시 후 다시 시도해 주세요."
+     }
+    }
+   }
+  },
+  "GET /api/v1/market-indicators/prices": {
+   "200": {
+    "indices": {
+     "result": [
+      {
+       "symbol": "KOSPI",
+       "timestamp": "2026-06-11T15:30:00+09:00",
+       "lastPrice": "2812.45"
+      },
+      {
+       "symbol": "KOSDAQ",
+       "timestamp": "2026-06-11T15:30:00+09:00",
+       "lastPrice": "845.32"
+      }
+     ]
+    },
+    "bonds": {
+     "result": [
+      {
+       "symbol": "KR_BOND_10Y",
+       "timestamp": "2026-06-11T15:29:58+09:00",
+       "lastPrice": "3.25"
+      },
+      {
+       "symbol": "KR_BOND_2Y",
+       "timestamp": "2026-06-11T15:29:55+09:00",
+       "lastPrice": "2.98"
+      }
+     ]
+    }
+   },
+   "400": {
+    "unsupportedSymbol": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "unsupported-symbol",
+      "message": "지원하지 않는 심볼입니다.",
+      "data": {
+       "field": "symbols",
+       "allowedValues": [
+        "KOSPI",
+        "KOSDAQ",
+        "KR_BOND_2Y",
+        "KR_BOND_3Y",
+        "KR_BOND_5Y",
+        "KR_BOND_10Y",
+        "KR_BOND_20Y",
+        "KR_BOND_30Y"
+       ]
+      }
+     }
+    },
+    "invalidBatchSize": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "invalid-request",
+      "message": "요청이 올바르지 않습니다.",
+      "data": {
+       "field": "symbols",
+       "constraint": {
+        "min": 1,
+        "max": 200
+       }
+      }
+     }
+    }
+   },
+   "429": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "rate-limit-exceeded",
+      "message": "요청 한도를 초과했습니다. 잠시 후 다시 시도해 주세요."
+     }
+    }
+   },
+   "500": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "internal-error",
+      "message": "처리 중 문제가 생겼어요. 잠시 후 다시 시도해주세요."
+     }
+    }
+   }
+  },
+  "GET /api/v1/market-indicators/{symbol}/candles": {
+   "200": {
+    "dailyCandles": {
+     "result": {
+      "candles": [
+       {
+        "timestamp": "2026-06-11T09:00:00+09:00",
+        "openPrice": "2798.32",
+        "highPrice": "2820.15",
+        "lowPrice": "2790.1",
+        "closePrice": "2812.45",
+        "volume": "542000000"
+       },
+       {
+        "timestamp": "2026-06-10T09:00:00+09:00",
+        "openPrice": "2785.6",
+        "highPrice": "2801.22",
+        "lowPrice": "2779.85",
+        "closePrice": "2798.1",
+        "volume": "498000000"
+       }
+      ],
+      "nextBefore": "2026-06-10T09:00:00+09:00"
+     }
+    },
+    "lastPage": {
+     "result": {
+      "candles": [
+       {
+        "timestamp": "2026-06-05T09:00:00+09:00",
+        "openPrice": "2750.4",
+        "highPrice": "2772.3",
+        "lowPrice": "2748.15",
+        "closePrice": "2768.9",
+        "volume": "471000000"
+       }
+      ],
+      "nextBefore": null
+     }
+    }
+   },
+   "400": {
+    "unsupportedSymbol": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "unsupported-symbol",
+      "message": "지원하지 않는 심볼입니다.",
+      "data": {
+       "field": "symbol",
+       "allowedValues": [
+        "KOSPI",
+        "KOSDAQ",
+        "KR_BOND_2Y",
+        "KR_BOND_3Y",
+        "KR_BOND_5Y",
+        "KR_BOND_10Y",
+        "KR_BOND_20Y",
+        "KR_BOND_30Y"
+       ]
+      }
+     }
+    },
+    "unsupportedCandleInterval": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "invalid-request",
+      "message": "지원하지 않는 캔들 주기입니다.",
+      "data": {
+       "field": "interval",
+       "allowedValues": [
+        "1m",
+        "1d"
+       ]
+      }
+     }
+    },
+    "bondMinuteNotSupported": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "invalid-request",
+      "message": "지원하지 않는 캔들 주기입니다.",
+      "data": {
+       "field": "interval",
+       "allowedValues": [
+        "1d"
+       ]
+      }
+     }
+    }
+   },
+   "429": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "rate-limit-exceeded",
+      "message": "요청 한도를 초과했습니다. 잠시 후 다시 시도해 주세요."
+     }
+    }
+   },
+   "500": {
+    "default": {
+     "error": {
+      "requestId": "01HXYZABCDEFG123456789",
+      "code": "internal-error",
+      "message": "처리 중 문제가 생겼어요. 잠시 후 다시 시도해주세요."
+     }
+    }
+   }
+  }
+ }
+}

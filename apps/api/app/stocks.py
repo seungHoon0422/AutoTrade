@@ -1,4 +1,4 @@
-"""종목 화면 조립 (S7a·S7b·S9a·S10c, D70·D75·D76·D81·D84·D102): 형식 → 목록 확인 → Instrument → 표시용 시세 → chart.py
+"""종목 화면 조립 (S7a·S7b·S9a·S10c·S11, D70·D75·D76·D81·D84·D102·D111): 형식 → 목록 확인 → Ref → 경로표의 일봉 → chart.py
 → 시가총액 → 거래대금(표 캐시를 읽기만) → 관계 줄. 읽기만.
 
 서버는 사실(값, 날짜, 순번)만 준다. 문구는 프론트. 표시용 시세는 판단에 들어가지 않는다 (D72).
@@ -12,7 +12,8 @@ from typing import Any, Callable
 
 from . import backtest, board, chart, guardrails, runs
 from .listing import CODE_RE, Listed, ListingSource, Market, find
-from .prices import Instrument, QuoteSource
+from .providers.base import Ref
+from .providers.registry import Registry
 
 log = logging.getLogger(__name__)
 
@@ -33,11 +34,15 @@ def basics(listed: Listed) -> dict[str, Any]:
     return {k: listed[k] for k in ("market", "exchange", "code", "name")}
 
 
-def instrument(listed: Listed) -> Instrument:
+def ref(listed: Listed) -> Ref:
     """목록에서 확인한 종목만 외부 호출 대상이 된다 (D76·D90)."""
-    market = listed["market"]
-    return Instrument(folder=market, code=listed["code"], symbol=listed["code"], close_rule=market,
-                      decimals=DECIMALS[market])
+    return Ref(listed["market"], listed["code"])
+
+
+def daily(registry: Registry, listed: Listed) -> list[chart.Candle]:
+    """표시용 일봉(경로표의 출처, 완성 봉) → 응답 직전 반올림 한 곳 (D80·D108)."""
+    _, bars = registry.display_daily(ref(listed))
+    return chart.candles(bars, DECIMALS[listed["market"]])
 
 
 def market_cap(listing: ListingSource, market: Market, code: str, close: int | float) -> dict[str, Any]:
@@ -101,7 +106,7 @@ def view(
     conn_factory: Callable[[], sqlite3.Connection],
     user_id: int,
     listing: ListingSource,
-    quotes: QuoteSource,
+    registry: Registry,
     market: Market,
     code: str,
     rng: str,
@@ -115,13 +120,13 @@ def view(
     if listed is None:
         return None
     try:
-        daily = quotes.daily(instrument(listed))
-    except Exception as e:  # PriceError 포함: 시세가 없으면 시세 실패 화면
+        bars = daily(registry, listed)
+    except Exception as e:  # ProviderError 포함: 시세가 없으면 시세 실패 화면
         log.info("quotes unavailable %s/%s: %s", market, code, e)
         raise PricesUnavailable(listed) from None
-    if not daily:
+    if not bars:
         raise PricesUnavailable(listed)
-    numbers = chart.view(instrument(listed), daily, rng, interval)
+    numbers = chart.view(DECIMALS[market], bars, rng, interval)
     stock: dict[str, Any] = {**basics(listed), "currency": CURRENCY[market], **numbers}
     stock.update(market_cap(listing, market, code, numbers["last"]["close"]))
     # 거래대금 (D102): 종목 메인 표 캐시에 이 종목 행이 있고 기준 시각의 현지 날짜 = 마지막 봉 날짜일 때만. 토스를 부르지 않는다

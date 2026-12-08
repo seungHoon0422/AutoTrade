@@ -1,19 +1,20 @@
-"""종목 메인 표·토스 연결 (S10b, docs/steps/S10b.arch.md, D93~D101). 네트워크 없음(가짜 transport)."""
+"""종목 메인 표 (S10b·S11, docs/steps/S10b.arch.md, D93~D101·D111). 네트워크 없음.
+토스 연결(인증·HTTP·경로)은 test_providers.py."""
 import json
 import re
-import stat
-import threading
+from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 
-import httpx
 import pytest
 
-from app import board, toss
+from app import board
 from app.listing import FakeListing
-from app.prices import FakeQuotes
+from app.providers.base import RankingFeed, Ranking, RankingRow, Ref
+from app.providers.fake import FakeFeeds, FakeProvider
+from app.providers.registry import Registry, get_registry
 
 APP_DIR = Path(__file__).resolve().parents[1] / "app"
-PY_FILES = sorted(APP_DIR.rglob("*.py"))
 
 
 @pytest.fixture(autouse=True)
@@ -76,41 +77,35 @@ def test_bad_params_422(client):
     assert client.get("/api/board", params={"market": "jp"}).status_code == 422
 
 
-def test_not_connected_without_keys(monkeypatch, tmp_path):
+def test_not_connected_without_keys(monkeypatch):
+    """실제 모드 + 키 없음 → not_connected, 토스 객체가 HTTP를 만들지 않음(외부 호출 0)."""
     monkeypatch.delenv("AUTOTRADE_PRICES", raising=False)
-    monkeypatch.delenv("TOSS_CLIENT_ID", raising=False)
-    monkeypatch.delenv("TOSS_CLIENT_SECRET", raising=False)
-    monkeypatch.setattr(toss, "ENV_PATH", tmp_path / ".env")
-    monkeypatch.setattr(toss.credentials, "__defaults__", (tmp_path / ".env",))
-    made = []
-    monkeypatch.setattr(toss, "TossClient", lambda *a, **k: made.append(1))
-    res = board.view(FakeListing(), "kr", "amount")
-    assert res["state"] == "not_connected" and res["rows"] == [] and made == []
+    reg = get_registry()
+    assert reg.providers["toss"].connected() is False
+    res = board.view(FakeListing(), reg, "kr", "amount")
+    assert res["state"] == "not_connected" and res["rows"] == []
 
 
-def test_credentials_env_file(monkeypatch, tmp_path):
-    monkeypatch.delenv("TOSS_CLIENT_ID", raising=False)
-    monkeypatch.delenv("TOSS_CLIENT_SECRET", raising=False)
-    env = tmp_path / ".env"
-    env.write_text("TOSS_CLIENT_ID=\nTOSS_CLIENT_SECRET=\n")
-    assert toss.credentials(env) is None
-    env.write_text("TOSS_CLIENT_ID=abc\nTOSS_CLIENT_SECRET=xyz\n")
-    assert toss.credentials(env) == ("abc", "xyz")
-    import os
-    assert "TOSS_CLIENT_ID" not in os.environ  # os.environ에 안 넣음
+def test_fdr_provider_board_is_not_connected(monkeypatch):
+    """MARKET_DATA_PROVIDER=fdr → 순위를 주는 곳이 없음 → 표 자리는 not_connected(기존 모양 유지, D112)."""
+    monkeypatch.delenv("AUTOTRADE_PRICES", raising=False)
+    monkeypatch.setenv("MARKET_DATA_PROVIDER", "fdr")
+    reg = get_registry()
+    assert "toss" not in reg.providers
+    assert board.view(FakeListing(), reg, "kr", "volume")["state"] == "not_connected"
 
 
 def test_cache_ttl_and_stale(client, monkeypatch):
     clock = [1000.0]
     monkeypatch.setattr(board, "_now", lambda: clock[0])
     calls = []
-    real = board._fake
+    real = board._ranked
 
     def counting(*a, **k):
         calls.append(1)
         return real(*a, **k)
 
-    monkeypatch.setattr(board, "_fake", counting)
+    monkeypatch.setattr(board, "_ranked", counting)
     client.get("/api/board")
     client.get("/api/board")
     assert len(calls) == 1  # 30초 안은 캐시
@@ -119,7 +114,7 @@ def test_cache_ttl_and_stale(client, monkeypatch):
     def boom(*a, **k):
         raise RuntimeError("down")
 
-    monkeypatch.setattr(board, "_fake", boom)
+    monkeypatch.setattr(board, "_ranked", boom)
     res = client.get("/api/board").json()
     assert res["state"] == "ok" and res["stale"] is True and len(res["rows"]) == 7
     board.clear_cache()
@@ -128,31 +123,41 @@ def test_cache_ttl_and_stale(client, monkeypatch):
 
 # ---- 미리보기 (D101) --------------------------------------------------------------
 
-class SpyQuotes(FakeQuotes):
+class SpyFeeds(FakeFeeds):
     def __init__(self):
         super().__init__()
         self.calls = []
 
-    def daily(self, inst):
-        self.calls.append(inst.code)
-        return super().daily(inst)
+    def daily(self, ref, since):
+        self.calls.append(ref.code)
+        return super().daily(ref, since)
+
+
+class SpyProvider(FakeProvider):
+    def __init__(self):
+        super().__init__()
+        self._feeds = SpyFeeds()
+
+
+def spy_registry():
+    spy = SpyProvider()
+    return spy._feeds, Registry({"fake": spy}, "fake", routes={}, now=spy.now)
 
 
 def test_preview_only_for_codes_in_table(client):
     from app.main import app
-    from app import prices
 
-    spy = SpyQuotes()
-    app.dependency_overrides[prices.quote_source] = lambda: spy
+    calls, reg = spy_registry()
+    app.dependency_overrides[get_registry] = lambda: reg
     try:
         assert client.get("/api/board/preview", params={"code": "005930"}).json() == {"preview": None}
-        assert spy.calls == []  # 표를 아직 안 불렀으면 외부 호출 0
+        assert calls.calls == []  # 표를 아직 안 불렀으면 외부 호출 0
         client.get("/api/board", params={"sort": "amount"})
         for code in ("005935", "AAPL", "999999", "../x"):
             assert client.get("/api/board/preview", params={"code": code}).json() == {"preview": None}
-        assert spy.calls == []
+        assert calls.calls == []
         p = client.get("/api/board/preview", params={"code": "005930"}).json()["preview"]
-        assert spy.calls == ["005930"]
+        assert calls.calls == ["005930"]
         assert p["code"] == "005930" and p["name"] == "삼성전자" and p["decimals"] == 0
         assert p["bars"][-1] == ["2026-12-04", 59000, 60000, 58500, 59500]
         assert p["bars"][0][0] >= "2026-09-04" and len(p["bars"][0]) == 5
@@ -162,19 +167,22 @@ def test_preview_only_for_codes_in_table(client):
 
 # ---- 실제 쪽 조립(가짜 토스 클라이언트) ---------------------------------------------
 
-class StubClient:
-    client_id = "stub"
+class StubRanking:
+    def __init__(self, rows, ranked_at=datetime(2026, 12, 8, 1, 23, tzinfo=timezone.utc)):
+        self.result = Ranking(ranked_at, "KRW", rows)
 
-    def __init__(self, items, ranked_at="2026-12-08T10:23:00+09:00"):
-        self.result = toss.RankingResult(ranked_at, items)
-        self.data_dir = Path("/nonexistent")
-
-    def rankings(self, market, kind, count=100):
+    def ranking(self, market, kind):
         return self.result
 
 
 def item(rank, symbol, last, base, volume=100, amount=1000, rate=None):
-    return toss.RankItem(rank, symbol, last, base, rate, volume, amount)
+    return RankingRow(rank, Ref("kr", symbol), Decimal(str(last)), Decimal(str(base)),
+                      None if rate is None else Decimal(str(rate)), volume, Decimal(amount))
+
+
+def ranked(feed, sort):
+    reg = Registry({"fake": FakeProvider()}, "fake", routes={})
+    return board._ranked(reg, "fake", feed, FakeListing(), "kr", sort)
 
 
 def test_ranked_filters_and_renumbers():
@@ -183,23 +191,23 @@ def test_ranked_filters_and_renumbers():
         item(2, "069500", 35000, 34800),  # 목록에 없음
         item(3, "439990", 2050, 2000),  # 스팩
         item(4, "263750", 40000, 40000, volume=0),  # 거래정지
-        item(5, "005930", 59500, 59000, rate=0.0085),
-        item(6, "000660", 99900, 100800, rate=-0.0089),
+        item(5, "005930", 59500, 59000, rate="0.0085"),
+        item(6, "000660", 99900, 100800, rate="-0.0089"),
     ]
-    res = board._ranked(StubClient(items), FakeListing(), "kr", "amount")
+    res = ranked(StubRanking(items), "amount")
     assert [(r["rank"], r["code"]) for r in res["rows"]] == [(1, "005930"), (2, "000660")]
     assert res["rows"][0]["change_pct"] == 0.85 and res["rows"][1]["change_pct"] == -0.89
     assert res["rows"][0]["market_cap"] == 5_000_000_000 * 59500
-    assert res["as_of"] == "2026-12-08T10:23:00+09:00"
+    assert res["as_of"] == "2026-12-08T10:23:00+09:00"  # UTC로 받아도 현지 시각으로
 
 
 def test_ranked_keeps_20_rows():
     items = [item(i + 1, "005930", 100, 100) for i in range(30)]
-    assert len(board._ranked(StubClient(items), FakeListing(), "kr", "volume")["rows"]) == 20
+    assert len(ranked(StubRanking(items), "volume")["rows"]) == 20
 
 
 def test_empty_rankings_ok_with_no_rows():
-    res = board._ranked(StubClient([], ranked_at=None), FakeListing(), "kr", "gainers")
+    res = ranked(StubRanking([], ranked_at=None), "gainers")
     assert res["state"] == "ok" and res["rows"] == [] and res["as_of"] is None
 
 
@@ -207,139 +215,13 @@ def test_cap_order_is_shares_times_price():
     assert [c for c, *_ in board.cap_order([("A", 10, 5), ("B", 2, 30), ("C", 50, 1), ("D", 5, 10)])] == ["B", "A", "C", "D"]
 
 
-def test_us_symbol_mapping():
-    assert board._code("us", "BRK.B") == "BRK-B" and board._symbol("us", "BRK-B") == "BRK.B"
-
-
-# ---- 토스 연결 (D96·D97) ------------------------------------------------------------
-
-class Server:
-    """가짜 토스. 토큰 발급 수, 받은 경로를 센다."""
-
-    def __init__(self):
-        self.tokens = 0
-        self.paths = []
-        self.revoke_next = False
-        self.lock = threading.Lock()
-
-    def __call__(self, request: httpx.Request) -> httpx.Response:
-        with self.lock:
-            self.paths.append((request.method, request.url.path))
-            if request.url.path == "/oauth2/token":
-                self.tokens += 1
-                return httpx.Response(200, json={"access_token": f"t{self.tokens}", "expires_in": 86400})
-            auth = request.headers.get("Authorization", "")
-            if self.revoke_next:
-                self.revoke_next = False
-                return httpx.Response(401, json={"error": {"code": "token-revoked"}})
-            assert auth.startswith("Bearer t")
-            if request.url.path == "/api/v1/rankings":
-                return httpx.Response(200, json={"result": {"rankedAt": "2026-12-08T10:23:00+09:00", "rankings": [
-                    {"rank": 1, "symbol": "005930", "currency": "KRW",
-                     "price": {"lastPrice": 59500, "basePrice": 59000, "changeRate": 0.0085},
-                     "tradingVolume": 300, "tradingAmount": 1000}]}})
-            if request.url.path == "/api/v1/prices":
-                return httpx.Response(200, json={"result": [{"symbol": "005930", "lastPrice": 59500, "timestamp": "x"}]})
-            return httpx.Response(429, headers={"Retry-After": "5"})
-
-
-def make(tmp_path, server, clock=None):
-    return toss.TossClient("id", "secret", data_dir=tmp_path, transport=httpx.MockTransport(server),
-                           clock=clock or (lambda: 1_000_000.0), sleep=lambda s: None)
-
-
-def test_allowed_paths_exact():
-    assert toss.ALLOWED == {("POST", "/oauth2/token"), ("GET", "/api/v1/rankings"), ("GET", "/api/v1/prices"),
-                            ("GET", "/api/v1/stocks"), ("GET", "/api/v1/candles")}
-    assert [p for m, p in toss.ALLOWED if m == "POST"] == ["/oauth2/token"]
-
-
-def test_forbidden_path_blocked_before_network(tmp_path):
-    server = Server()
-    c = make(tmp_path, server)
-    with pytest.raises(toss.TossForbidden):
-        c._get("/api/v1/stocks/005930/investor-trading", {})
-    with pytest.raises(toss.TossForbidden):
-        c.rankings("KR", "TOSS_SECURITIES_BUY")
-    assert server.paths == []
-
-
-def test_token_reuse_file_mode_and_refresh(tmp_path):
-    server = Server()
-    now = [1_000_000.0]
-    c = make(tmp_path, server, clock=lambda: now[0])
-    assert c.rankings("KR", "MARKET_TRADING_AMOUNT").items[0].symbol == "005930"
-    c.prices(["005930"])
-    assert server.tokens == 1
-    tok = tmp_path / "token.json"
-    assert stat.S_IMODE(tok.stat().st_mode) == 0o600
-    assert "secret" not in tok.read_text()
-    # 다른 객체(재시작)는 파일 토큰을 그대로 쓴다
-    make(tmp_path, server, clock=lambda: now[0]).prices(["005930"])
-    assert server.tokens == 1
-    now[0] += 86400 - 599  # 만료 10분 전 안쪽 → 재발급
-    c.prices(["005930"])
-    assert server.tokens == 2
-
-
-def test_token_revoked_reissues_once(tmp_path):
-    server = Server()
-    c = make(tmp_path, server)
-    c.prices(["005930"])
-    server.revoke_next = True
-    assert "005930" in c.prices(["005930"])
-    assert server.tokens == 2
-    assert [p for _, p in server.paths].count("/api/v1/prices") == 3
-
-
-def test_concurrent_issue_once(tmp_path):
-    server = Server()
-    clients = [make(tmp_path, server) for _ in range(4)]
-    threads = [threading.Thread(target=c.prices, args=(["005930"],)) for c in clients]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(5)
-    assert server.tokens == 1
-
-
-def test_429_blocks_group_without_retry(tmp_path):
-    server = Server()
-    c = make(tmp_path, server)
-    with pytest.raises(toss.TossError):
-        c.stocks(["005930"])
-    with pytest.raises(toss.TossError):
-        c.stocks(["005930"])  # 그 그룹은 Retry-After까지 막힘 (네트워크 안 감)
-    assert [p for _, p in server.paths].count("/api/v1/stocks") == 1
-    c.prices(["005930"])  # 다른 그룹은 그대로
-
-
-def test_client_repr_hides_secrets(tmp_path):
-    assert "secret" not in repr(make(tmp_path, Server()))
-
-
-# ---- 글자 경계 (D97) -----------------------------------------------------------------
-
-FORBIDDEN = ("orders", "conditional-orders", "X-Tossinvest-Account", "/accounts", "/holdings", "/transactions",
-             "buying-power", "sellable-quantity", "commissions")
-
-
-def test_no_account_or_order_paths_in_app():
-    for path in PY_FILES:
-        text = path.read_text("utf-8")
-        assert not [w for w in FORBIDDEN if w in text], path.name
-
-
-def test_toss_words_only_in_toss():
-    for word in ("tossinvest.com", "TOSS_CLIENT", "httpx"):
-        users = sorted(p.name for p in PY_FILES if word in p.read_text("utf-8"))
-        assert users == ["toss.py"], (word, users)
-
-
 def test_gitignore_and_env_example():
     root = APP_DIR.parents[2]
-    assert "apps/api/data/toss/" in (root / ".gitignore").read_text()
+    ignore = (root / ".gitignore").read_text()
+    assert "apps/api/data/toss/" in ignore and ".env" in ignore.split()
     example = (APP_DIR.parent / ".env.example").read_text()
+    assert re.findall(r"^(\w+)=", example, re.M) == ["MARKET_DATA_PROVIDER", "TOSS_BASE_URL", "TOSS_CLIENT_ID",
+                                                     "TOSS_CLIENT_SECRET"]
     assert re.findall(r"^(TOSS_CLIENT_\w+)=(.*)$", example, re.M) == [("TOSS_CLIENT_ID", ""), ("TOSS_CLIENT_SECRET", "")]
 
 
@@ -362,15 +244,16 @@ def test_stock_amount_from_board_cache(client):
 
 def test_stock_amount_hidden_when_dates_differ(client, monkeypatch):
     client.get("/api/board", params={"sort": "amount"})
-    key = (board.FAKE_CLIENT, "kr", "amount")
+    key = ("fake", "fake", "kr", "amount")
     board._CACHE[key].data["as_of"] = "2026-12-05T10:00:00+09:00"  # 장중 다음 날 값
     assert client.get("/api/stocks/kr/005930").json()["stock"]["amount"] is None
     board._CACHE[key].data["as_of"] = "2026-12-04T06:00:00Z"  # UTC로 와도 현지(KST) 날짜로 비교
     assert client.get("/api/stocks/kr/005930").json()["stock"]["amount"]["value"] == 297500000000
 
 
-def test_stock_amount_makes_no_external_call(monkeypatch, client):
-    made = []
-    monkeypatch.setattr(toss, "TossClient", lambda *a, **k: made.append(1))
+def test_stock_amount_makes_no_ranking_call(monkeypatch, client):
+    calls = []
+    real = FakeFeeds.ranking
+    monkeypatch.setattr(FakeFeeds, "ranking", lambda self, *a: calls.append(a) or real(self, *a))
     client.get("/api/stocks/kr/005930")
-    assert made == []
+    assert calls == []

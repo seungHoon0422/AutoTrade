@@ -1,24 +1,29 @@
 """시장: 지수 5개와 원/달러 (S9b, docs/steps/S9b.arch.md, D86~D88·D91). 네트워크 없음."""
 import json
 import threading
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 import pytest
 
-from app import market, prices
+from app import market
 from app.main import app
-from app.prices import FakeQuotes, FdrQuotes, PriceError
+from app.providers.base import ProviderError, Ref
+from app.providers.cache import DailyFileCache
+from app.providers.fake import FIXTURE_PATH, FakeFeeds, FakeProvider, dates
+from app.providers.fdr import FdrProvider
+from app.providers.fdr.candles import INDEX_SYMBOL, FdrDaily
+from app.providers.registry import Registry, get_registry
 
 US_EXPERT = {"experience": "expert", "risk": "aggressive", "market": "us"}
 
 
 def _ref(code):
     """가짜 공식을 테스트 쪽에서 따로 계산 (S9a arch 9절, S9b arch 4절)."""
-    data = json.loads(prices.STOCKS_FIXTURE_PATH.read_text("utf-8"))
+    data = json.loads(FIXTURE_PATH.read_text("utf-8"))
     ix = next(s for s in data["indices"] if s["code"] == code)
     q = ix["quote"]
     out, prev = [], None
-    for i, day in enumerate(FakeQuotes.dates(ix.get("end", data["end"]))):
+    for i, day in enumerate(dates(ix.get("end", data["end"]))):
         c = q["base"] + q["step"] * abs((i + q["phase"]) % 40 - 20)
         o = c if prev is None else prev
         v = q.get("volume")
@@ -65,16 +70,16 @@ def test_market_items_order_values_and_failure(client):
 def test_market_slow_item_is_error_not_blocking(client, monkeypatch):
     release = threading.Event()
 
-    class Slow:
-        name = "slow"
-
-        def daily(self, inst):
-            if inst.code == "KQ11":
+    class Slow(FakeFeeds):
+        def daily(self, ref, since):
+            if ref.code == "KQ11":
                 release.wait(2)
-            return FakeQuotes().daily(inst)
+            return super().daily(ref, since)
 
+    prov = FakeProvider()
+    prov._feeds = Slow()
     try:
-        items = market.items(Slow(), wait_s=0.2)
+        items = market.items(Registry({"fake": prov}, "fake", routes={}, now=prov.now), wait_s=0.2)
     finally:
         release.set()
     by = {i["code"]: i for i in items}
@@ -135,31 +140,34 @@ def test_unknown_index_never_reaches_quotes(client, path, tmp_path):
         calls.append(a)
         return []
 
-    q = FdrQuotes(tmp_path / "quotes", fetch=fetch)
-    app.dependency_overrides[prices.quote_source] = lambda: q
+    reg = Registry({"fdr": FdrProvider(daily=FdrDaily(fetch=fetch))}, "fdr",
+                   daily_cache=DailyFileCache(tmp_path / "quotes"))
+    app.dependency_overrides[get_registry] = lambda: reg
     try:
         res = client.get(path)
         assert res.status_code in (200, 404)
         if res.status_code == 200:
             assert res.json() == {"index": None}
     finally:
-        app.dependency_overrides.pop(prices.quote_source, None)
+        app.dependency_overrides.pop(get_registry, None)
     assert calls == []
     assert not (tmp_path / "quotes").exists()
 
 
 def test_fixed_table_symbols():
-    """외부 호출 심볼은 고정 표에서만. 환율 심볼의 `/`는 주소·파일 이름에 안 들어간다."""
-    assert [(e.code, e.inst.symbol, e.inst.close_rule) for e in market.TABLE] == [
-        ("KS11", "KS11", "kr"), ("KQ11", "KQ11", "kr"), ("US500", "US500", "us"), ("IXIC", "IXIC", "us"),
-        ("DJI", "DJI", "us"), ("USDKRW", "USD/KRW", "fx")]
-    assert all(e.inst.folder == "index" and e.inst.decimals == 2 for e in market.TABLE)
+    """표 = 우리 코드(Ref) + 이름. FDR 심볼은 FDR 공급자 안 고정 표에서만(환율 `/`는 주소·파일 이름에 안 들어감)."""
+    assert [(e.code, e.ref.scope) for e in market.TABLE] == [
+        ("KS11", "kr_index"), ("KQ11", "kr_index"), ("US500", "us_index"), ("IXIC", "us_index"),
+        ("DJI", "us_index"), ("USDKRW", "fx")]
+    assert all(e.ref.code == e.code and e.decimals == 2 for e in market.TABLE)
+    assert [INDEX_SYMBOL[(e.ref.scope, e.code)] for e in market.TABLE] == ["KS11", "KQ11", "US500", "IXIC", "DJI",
+                                                                         "USD/KRW"]
 
 
 # ---- fx 마감 규칙 (D86) --------------------------------------------------------
 
 def test_fx_drops_utc_today_and_freshness(tmp_path):
-    usd = market.BY_CODE["USDKRW"].inst
+    usd = market.BY_CODE["USDKRW"].ref
     calls = []
 
     def fetch(symbol, start, end):
@@ -173,22 +181,22 @@ def test_fx_drops_utc_today_and_freshness(tmp_path):
             return self.now
 
     clock = Clock()
-    q = FdrQuotes(tmp_path, fetch=fetch, now=clock)
-    bars = q.daily(usd)
+    cache, feed = DailyFileCache(tmp_path, now=clock), FdrDaily(fetch=fetch, now=clock)
+    bars = market.chart.candles(cache.daily("fdr", feed, usd), 2)
     assert bars == [("2026-12-07", 1460.0, 1470.0, 1455.0, 1463.5, None)]  # UTC 오늘 봉 버림, 거래량 0 → None
     assert calls == [("USD/KRW", "2026-12-08")]
-    assert (tmp_path / "fdr" / "index" / "USDKRW.json").exists()
+    assert (tmp_path / "fdr" / "fx" / "USDKRW.json").exists()
     clock.now = datetime(2026, 12, 8, 23, 59, tzinfo=timezone.utc)  # 같은 UTC 날 → 신선
-    q.daily(usd)
+    cache.daily("fdr", feed, usd)
     assert len(calls) == 1
     clock.now = datetime(2026, 12, 9, 0, 1, tzinfo=timezone.utc)  # 다음 00:00 UTC 지남 → 다시
-    q.daily(usd)
+    cache.daily("fdr", feed, usd)
     assert len(calls) == 2
 
 
 def test_fake_dji_fails():
-    with pytest.raises(PriceError):
-        FakeQuotes().daily(market.BY_CODE["DJI"].inst)
+    with pytest.raises(ProviderError):
+        FakeFeeds().daily(market.BY_CODE["DJI"].ref, date.min)
 
 
 def test_search_has_no_index(client):
