@@ -422,6 +422,8 @@ export interface Stock extends StockBasics {
   /** 국내만. 못 받았거나 미국이면 null */
   shares: number | null;
   market_cap: number | null;
+  /** 거래대금 (D102): 종목 메인 표 캐시에 행이 있고 날짜가 마지막 봉과 같을 때만. 없으면 null(칸 숨김) */
+  amount: { value: number; date: string } | null;
   chart: StockChart;
   /** 최근 20거래일, 최신 먼저 */
   days: DayRow[];
@@ -559,4 +561,61 @@ export async function getMarketIndex(code: string, range: ChartRange, interval: 
     if (body.detail === "prices_unavailable") throw new IndexPricesError(body.index ?? null);
   }
   throw new Error(`GET /api/market/${code} ${res.status}`);
+}
+
+/* ---- 종목 메인 표 (S10b, D93~D101) ---- */
+
+export type BoardSort = "amount" | "volume" | "gainers" | "losers" | "cap";
+
+export interface BoardRow {
+  rank: number;
+  code: string;
+  name: string;
+  exchange: Exchange;
+  price: number;
+  /** 전날 종가 대비 %, 소수 2자리 */
+  change_pct: number | null;
+  volume: number | null;
+  amount: number | null;
+  /** 상장주식수 × 현재가. 없으면 null */
+  market_cap: number | null;
+}
+
+export interface Board {
+  /** ok / not_connected(증권사 키 없음) / unavailable(받지 못함) */
+  state: "ok" | "not_connected" | "unavailable";
+  market: Market;
+  sort: BoardSort;
+  /** 기준 시각 ISO(시간대 포함). 없으면 null */
+  as_of: string | null;
+  /** 받기 실패로 직전 값을 보여 주는 중 */
+  stale: boolean;
+  currency: "KRW" | "USD";
+  decimals: number;
+  rows: BoardRow[];
+  experience: Experience;
+}
+
+const BOARD_TIMEOUT_MS = 15_000;
+const PREVIEW_TIMEOUT_MS = 5_000; // 넘으면 차트 자리만 빔 (D101)
+
+/** 표 하나. 늘 200(state로 구분). 그 밖(서버 꺼짐·5xx·timeout)은 throw */
+export async function getBoard(market: Market, sort: BoardSort): Promise<Board> {
+  const res = await request(`/api/board?market=${market}&sort=${sort}`, {}, BOARD_TIMEOUT_MS);
+  if (res.ok) return (await res.json()) as Board;
+  throw new Error(`GET /api/board ${res.status}`);
+}
+
+/** 미리보기 3개월 일봉 [날짜, 시, 고, 저, 종]. 표에 없는 코드·시세 실패 → null. 5초 넘으면 throw */
+export interface BoardPreview {
+  code: string;
+  name: string;
+  decimals: number;
+  bars: [string, number, number, number, number][];
+}
+
+export async function getBoardPreview(market: Market, code: string): Promise<BoardPreview | null> {
+  const res = await request(`/api/board/preview?market=${market}&code=${encodeURIComponent(code)}`, {}, PREVIEW_TIMEOUT_MS);
+  if (res.ok) return ((await res.json()) as { preview: BoardPreview | null }).preview;
+  throw new Error(`GET /api/board/preview ${res.status}`);
 }

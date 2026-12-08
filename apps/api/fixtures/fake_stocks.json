@@ -7,6 +7,11 @@
     {"market": "kr", "exchange": "KOSPI",  "code": "000660", "name": "SK하이닉스",     "quote": {"base": 90000, "step": 900, "phase": 10, "volume": 1000000}, "shares": 700000000},
     {"market": "kr", "exchange": "KOSPI",  "code": "035720", "name": "카카오",         "quote": {"base": 30000, "step": 300, "phase": 15, "volume": 1000000}, "shares": 400000000},
     {"market": "kr", "exchange": "KOSDAQ", "code": "247540", "name": "에코프로비엠",   "quote": {"base": 80000, "step": 800, "phase": 25, "volume": 1000000}},
+    {"market": "kr", "exchange": "KOSPI",  "code": "035420", "name": "NAVER",          "quote": {"base": 180000, "step": 1800, "phase": 7, "volume": 300000}, "shares": 160000000},
+    {"market": "kr", "exchange": "KOSPI",  "code": "051910", "name": "LG화학",         "quote": {"base": 300000, "step": 3000, "phase": 22, "volume": 200000}, "shares": 70000000},
+    {"market": "kr", "exchange": "KOSPI",  "code": "068270", "name": "셀트리온",       "quote": {"base": 150000, "step": 1500, "phase": 30, "volume": 400000}, "shares": 210000000},
+    {"market": "kr", "exchange": "KOSDAQ", "code": "263750", "name": "펄어비스",       "shares": 64000000},
+    {"market": "kr", "exchange": "KOSDAQ", "code": "439990", "name": "가짜제1호스팩",  "shares": 10000000},
     {"market": "us", "exchange": "NASDAQ", "code": "AAPL",  "name": "Apple Inc.",              "quote": {"base": 150, "step": 1.25, "phase": 12, "volume": 10000000}},
     {"market": "us", "exchange": "NASDAQ", "code": "NVDA",  "name": "NVIDIA Corporation",      "quote": {"base": 40,  "step": 0.5,  "phase": 20, "volume": 10000000}},
     {"market": "us", "exchange": "NASDAQ", "code": "MSFT",  "name": "Microsoft Corporation",   "quote": {"base": 300, "step": 2.5,  "phase": 35, "volume": 10000000}},
@@ -22,5 +27,22 @@
     {"code": "IXIC",   "quote": {"base": 16000, "step": 80,   "phase": 22, "volume": 5000000000}, "end": "2026-12-03"},
     {"code": "DJI",    "end": "2026-12-03"},
     {"code": "USDKRW", "quote": {"base": 1300,  "step": 2.5,  "phase": 6}}
-  ]
+  ],
+  "_board_note": "종목 메인 표 (S10b, D99). 실제 값 아님. 행 = code, last(현재가), base(전날 종가), volume, amount. 서버가 정렬 5개를 계산: 등락률 = (last − base) / base × 100 소수 2자리 half-up. 거래대금·거래량 = 큰 순, 상승률 = 오른 것만 큰 순, 하락률 = 내린 것만 작은 순, 시가총액 = shares × last 큰 순(shares 없으면 뺌). 같으면 코드 오름차순. 거르기: 목록에 없음(069500), 우선주(005935), 스팩(439990), 거래량 0(263750). us 칸 없음 = unavailable 경로",
+  "board": {
+    "as_of": "2026-12-04T15:30:00+09:00",
+    "kr": [
+      {"code": "005930", "last": 59500,  "base": 59000,  "volume": 5000000, "amount": 297500000000},
+      {"code": "000660", "last": 99900,  "base": 100800, "volume": 3000000, "amount": 300000000000},
+      {"code": "035720", "last": 31800,  "base": 32100,  "volume": 8000000, "amount": 254400000000},
+      {"code": "247540", "last": 83200,  "base": 82400,  "volume": 600000,  "amount": 49920000000},
+      {"code": "005935", "last": 46400,  "base": 46800,  "volume": 900000,  "amount": 41760000000},
+      {"code": "069500", "last": 35000,  "base": 34800,  "volume": 6000000, "amount": 210000000000},
+      {"code": "439990", "last": 2050,   "base": 2000,   "volume": 100000,  "amount": 205000000},
+      {"code": "263750", "last": 40000,  "base": 40000,  "volume": 0,       "amount": 0},
+      {"code": "035420", "last": 205200, "base": 207000, "volume": 900000,  "amount": 184680000000},
+      {"code": "051910", "last": 303000, "base": 300000, "volume": 250000,  "amount": 75750000000},
+      {"code": "068270", "last": 163500, "base": 162000, "volume": 900000,  "amount": 147150000000}
+    ]
+  }
 }

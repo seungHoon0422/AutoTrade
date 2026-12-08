@@ -12,3 +12,5 @@ __pycache__/
 apps/api/data/prices/
 apps/api/data/listings/
 apps/api/data/quotes/
+
+apps/api/data/toss/

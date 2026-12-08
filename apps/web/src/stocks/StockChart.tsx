@@ -1,12 +1,17 @@
-/** 툴바 → 범례 → 차트 (S9a.design 1절). 차트 그리기는 CandleChart(lazy, lightweight-charts). S7b 기간 표는 뺐다. */
+/** 툴바 → 차트 위 한 줄 → 차트 (S9a.design 1절, S10a.design). 차트 그리기는 CandleChart(lazy, lightweight-charts).
+ * 정보 상자(HoverBox)와 기간 최고·최저(RangeMarks)는 차트 위에 덧씌운 HTML. */
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import type { ChartInterval, ChartRange, StockChart as Chart } from "../api";
 import ErrorLine from "../components/ErrorLine";
-import type { ChartLines } from "./CandleChart";
+import { formatNum } from "../format";
+import type { ChartHover, ChartLayout, ChartLines, ChartMarks } from "./CandleChart";
 import ChartLegend from "./ChartLegend";
+import { barIndexOf } from "./chartMath";
 import ChartToolbar from "./ChartToolbar";
+import HoverBox from "./HoverBox";
 import type { Money } from "./money";
 import { bollinger, MA_PERIODS, macd, rsi, sma } from "./indicators";
+import RangeMarks from "./RangeMarks";
 import { rangeLabel, TEXT, type ChartType } from "./stockText";
 import type { Toggles } from "./toggles";
 
@@ -30,11 +35,14 @@ interface StockChartProps {
   error: "server" | "prices" | null;
   onRetry: () => void;
   retrying: boolean;
+  /** 1280 이상 넓은 배치(S10c): 화면 읽기 문장만 바뀐다 */
+  wide?: boolean;
 }
 
 export default function StockChart(p: StockChartProps) {
   const { chart } = p;
-  const [hover, setHover] = useState<number | null>(null);
+  const [hover, setHover] = useState<ChartHover | null>(null);
+  const [layout, setLayout] = useState<ChartLayout | null>(null);
   useEffect(() => setHover(null), [chart]);
 
   const hasVolume = useMemo(() => chart.bars.some((b) => b[5] !== null), [chart]);
@@ -53,7 +61,19 @@ export default function StockChart(p: StockChartProps) {
     };
   }, [chart]);
 
+  // 기간 최고·최저 (D81, 일봉 기준 날짜) → 그 날짜가 든 봉
+  const marks: ChartMarks | null = useMemo(() => {
+    const hi = barIndexOf(chart.bars, chart.high.date, chart.from);
+    const lo = barIndexOf(chart.bars, chart.low.date, chart.from);
+    if (hi === null || lo === null) return null;
+    return { highIndex: hi, highPrice: chart.high.price, lowIndex: lo, lowPrice: chart.low.price };
+  }, [chart]);
+
   const tone = chart.change > 0 ? "up" : chart.change < 0 ? "down" : "flat";
+  const label = `${TEXT.chartLabel(rangeLabel(chart.range), p.wide)} ${TEXT.chartExtremes(
+    formatNum(chart.high.price, p.decimals),
+    formatNum(chart.low.price, p.decimals),
+  )}`;
   return (
     <section className="stock-chart">
       <ChartToolbar
@@ -77,17 +97,7 @@ export default function StockChart(p: StockChartProps) {
         />
       ) : (
         <>
-          <ChartLegend
-            money={p.money}
-            decimals={p.decimals}
-            chart={chart}
-            range={chart.range}
-            interval={chart.interval}
-            show={p.show}
-            hasVolume={hasVolume}
-            lines={lines}
-            hover={hover}
-          />
+          <ChartLegend money={p.money} decimals={p.decimals} chart={chart} show={p.show} lines={lines} />
           <div className="stock-chart-box">
             <Suspense fallback={<div className="stock-candle stock-candle-wait" />}>
               <CandleChart
@@ -100,10 +110,25 @@ export default function StockChart(p: StockChartProps) {
                 show={p.show}
                 hasVolume={hasVolume}
                 lines={lines}
+                marks={marks}
                 onHover={setHover}
-                label={TEXT.chartLabel(rangeLabel(chart.range))}
+                onLayout={setLayout}
+                label={label}
               />
             </Suspense>
+            {layout && <RangeMarks layout={layout} high={chart.high.price} low={chart.low.price} decimals={p.decimals} />}
+            {layout && hover && (
+              <HoverBox
+                chart={chart}
+                type={p.type}
+                decimals={p.decimals}
+                show={p.show}
+                hasVolume={hasVolume}
+                lines={lines}
+                hover={hover}
+                layout={layout}
+              />
+            )}
           </div>
         </>
       )}

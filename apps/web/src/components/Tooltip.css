@@ -1,0 +1,18 @@
+/* 툴팁 (S10a.design 3절): ink-900 바탕, 13 흰 글자, 한 줄, 꺾쇠·그림자 없음 */
+.tooltip {
+  position: fixed;
+  z-index: 30;
+  padding: var(--tooltip-py) var(--tooltip-px);
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  font-weight: var(--fw-400);
+  color: var(--bg);
+  white-space: nowrap;
+  background: var(--ink-900);
+  border-radius: var(--radius-sm);
+  pointer-events: none;
+}
+
+.tooltip[hidden] {
+  display: none;
+}

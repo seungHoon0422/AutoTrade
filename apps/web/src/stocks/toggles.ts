@@ -13,6 +13,23 @@ export interface Toggles {
   macd: boolean;
 }
 
+/** 지표 색 막대 (메뉴, 칩, 정보 상자 공용). 차트 선 색과 같다(CandleChart). 거래량은 자기 칸이 있어 막대 없음 */
+export const SWATCH: Record<keyof Toggles, string | null> = {
+  ma5: "var(--ind-ma5)",
+  ma20: "var(--ind-ma20)",
+  ma60: "var(--ind-ma60)",
+  ma120: "var(--ind-ma120)",
+  bb: "var(--ink-500)",
+  volume: null,
+  rsi: "var(--ink-900)",
+  macd: "var(--ink-900)",
+};
+
+/** 켠 지표 수 (지표 버튼 숫자). 거래량 없는 종목은 거래량을 세지 않는다 */
+export function countOn(show: Toggles, hasVolume: boolean): number {
+  return (Object.keys(show) as (keyof Toggles)[]).filter((k) => show[k] && (k !== "volume" || hasVolume)).length;
+}
+
 export function defaultToggles(experience: Experience): Toggles {
   const expert = experience === "expert";
   return {

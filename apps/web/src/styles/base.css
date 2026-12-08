@@ -48,3 +48,8 @@ a {
     padding: 0 var(--sp-8);
   }
 }
+
+/* 종목 화면(/stocks, /stocks/*)만 넓은 열 — 헤더도 같은 폭 (S10b.design 0절) */
+.container--wide {
+  max-width: var(--content-wide);
+}

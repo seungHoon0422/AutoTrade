@@ -1,5 +1,5 @@
-"""종목 화면 조립 (S7a·S7b·S9a, D70·D75·D76·D81·D84): 형식 → 목록 확인 → Instrument → 표시용 시세 → chart.py
-→ 시가총액 → 관계 줄. 읽기만.
+"""종목 화면 조립 (S7a·S7b·S9a·S10c, D70·D75·D76·D81·D84·D102): 형식 → 목록 확인 → Instrument → 표시용 시세 → chart.py
+→ 시가총액 → 거래대금(표 캐시를 읽기만) → 관계 줄. 읽기만.
 
 서버는 사실(값, 날짜, 순번)만 준다. 문구는 프론트. 표시용 시세는 판단에 들어가지 않는다 (D72).
 """
@@ -10,7 +10,7 @@ import logging
 import sqlite3
 from typing import Any, Callable
 
-from . import backtest, chart, guardrails, runs
+from . import backtest, board, chart, guardrails, runs
 from .listing import CODE_RE, Listed, ListingSource, Market, find
 from .prices import Instrument, QuoteSource
 
@@ -124,6 +124,8 @@ def view(
     numbers = chart.view(instrument(listed), daily, rng, interval)
     stock: dict[str, Any] = {**basics(listed), "currency": CURRENCY[market], **numbers}
     stock.update(market_cap(listing, market, code, numbers["last"]["close"]))
+    # 거래대금 (D102): 종목 메인 표 캐시에 이 종목 행이 있고 기준 시각의 현지 날짜 = 마지막 봉 날짜일 때만. 토스를 부르지 않는다
+    stock["amount"] = board.amount_for(market, code, numbers["last"]["date"])
     stock["relation"] = None
     stock["experience"] = "beginner"
     try:  # 부가 정보: 실패해도 화면을 막지 않는다 (D56·D75)

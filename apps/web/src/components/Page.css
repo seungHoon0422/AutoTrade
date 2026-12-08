@@ -44,3 +44,8 @@
     line-height: var(--lh-20);
   }
 }
+
+.page-title--small {
+  font-size: var(--fs-20);
+  line-height: var(--lh-20);
+}

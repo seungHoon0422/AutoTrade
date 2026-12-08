@@ -1,8 +1,10 @@
-/** 차트 툴바 (S9a.design 1절): 기간 / 봉 / 차트 모양 / 지표 버튼, 그 아래 지표 줄(열었을 때).
- * 기간·봉·모양은 주소 상태, 지표 켜기는 화면 상태. 안 되는 봉 조합은 흐린 버튼(disabled). */
-import { useState } from "react";
+/** 차트 툴바 (S9a.design 1절, S10a.design 1절): 기간 / 봉 / 차트 모양 / 지표 버튼(→ 펼침 메뉴).
+ * 기간·봉·모양은 주소 상태, 지표 켜기는 화면 상태. 안 되는 봉은 흐린 버튼(aria-disabled: 포커스·툴팁은 됨, 눌러도 그대로).
+ * 툴팁은 봉·차트형·지표 버튼과 메뉴 줄에만. 기간 버튼은 글자가 곧 뜻이라 없음. */
+import { useState, type ButtonHTMLAttributes } from "react";
 import type { ChartInterval, ChartRange } from "../api";
-import { MA_PERIODS } from "./indicators";
+import Tooltip from "../components/Tooltip";
+import IndicatorMenu from "./IndicatorMenu";
 import { allowed, INTERVALS, RANGES, TEXT, TYPES, type ChartType } from "./stockText";
 import type { Toggles } from "./toggles";
 
@@ -18,29 +20,41 @@ interface ChartToolbarProps {
   onToggle: (key: keyof Toggles) => void;
 }
 
-function Btn(props: { on: boolean; disabled?: boolean; label?: string; onClick: () => void; children: string }) {
+/** 툴바 버튼. 나머지 속성(툴팁 이벤트, aria-describedby)은 button에 그대로 */
+function Btn({ on, dim, onClick, children, ...rest }: { on: boolean; dim?: boolean; onClick: () => void; children: string } & Omit<
+  ButtonHTMLAttributes<HTMLButtonElement>,
+  "onClick" | "children"
+>) {
   return (
     <button
+      {...rest}
       type="button"
-      className={props.on ? "stock-range is-on" : "stock-range"}
-      aria-pressed={props.on}
-      aria-label={props.label}
-      disabled={props.disabled}
-      onClick={props.onClick}
+      className={on ? "stock-range is-on" : "stock-range"}
+      aria-pressed={on}
+      aria-disabled={dim || undefined}
+      onClick={onClick}
     >
-      {props.children}
+      {children}
     </button>
   );
 }
 
 export default function ChartToolbar(p: ChartToolbarProps) {
   const [open, setOpen] = useState(false);
+  // 기간·봉·차트형을 바꾸면 메뉴는 닫힘(켠 상태 유지)
+  const pick = <T,>(fn: (v: T) => void) => (v: T) => {
+    setOpen(false);
+    fn(v);
+  };
+  const onRange = pick(p.onRange);
+  const onInterval = pick(p.onInterval);
+  const onType = pick(p.onType);
   return (
     <div className="stock-toolbar-wrap">
       <div className="stock-toolbar">
         <div className="stock-ranges" role="group" aria-label={TEXT.rangeGroup}>
           {RANGES.map((r) => (
-            <Btn key={r.value} on={r.value === p.range} onClick={() => p.onRange(r.value)}>
+            <Btn key={r.value} on={r.value === p.range} onClick={() => onRange(r.value)}>
               {r.label}
             </Btn>
           ))}
@@ -48,64 +62,30 @@ export default function ChartToolbar(p: ChartToolbarProps) {
         <div className="stock-toolbar-right">
           <div className="stock-toolbar-scroll">
             <div className="stock-btn-group" role="group" aria-label={TEXT.intervalGroup}>
-              {INTERVALS.map((i) => (
-                <Btn
-                  key={i.value}
-                  on={i.value === p.interval}
-                  disabled={!allowed(p.range, i.value)}
-                  onClick={() => p.onInterval(i.value)}
-                >
-                  {i.label}
-                </Btn>
-              ))}
+              {INTERVALS.map((i) => {
+                const dim = !allowed(p.range, i.value);
+                return (
+                  <Tooltip key={i.value} text={dim ? TEXT.tipIntervalOff[i.value] : TEXT.tipInterval[i.value]} tapOnMobile={dim}>
+                    <Btn on={i.value === p.interval} dim={dim} onClick={dim ? () => {} : () => onInterval(i.value)}>
+                      {i.label}
+                    </Btn>
+                  </Tooltip>
+                );
+              })}
             </div>
             <div className="stock-btn-group" role="group" aria-label={TEXT.typeGroup}>
               {TYPES.map((t) => (
-                <Btn key={t.value} on={t.value === p.type} onClick={() => p.onType(t.value)}>
-                  {t.label}
-                </Btn>
+                <Tooltip key={t.value} text={TEXT.tipType[t.value]}>
+                  <Btn on={t.value === p.type} onClick={() => onType(t.value)}>
+                    {t.label}
+                  </Btn>
+                </Tooltip>
               ))}
             </div>
           </div>
-          <button
-            type="button"
-            className={open ? "stock-range stock-ind-button is-on" : "stock-range stock-ind-button"}
-            aria-expanded={open}
-            onClick={() => setOpen((o) => !o)}
-          >
-            {TEXT.indicatorButton}
-          </button>
+          <IndicatorMenu show={p.show} hasVolume={p.hasVolume} open={open} setOpen={setOpen} onToggle={p.onToggle} />
         </div>
       </div>
-      {open && (
-        <div className="stock-ind-row" role="group" aria-label={TEXT.indicatorGroup}>
-          <span className="stock-ind-ma">
-            <span className="stock-ind-name">{TEXT.ma}</span>
-            {MA_PERIODS.map((n) => {
-              const key = `ma${n}` as keyof Toggles;
-              return (
-                <Btn key={n} on={p.show[key]} label={TEXT.maAria(n)} onClick={() => p.onToggle(key)}>
-                  {String(n)}
-                </Btn>
-              );
-            })}
-          </span>
-          <Btn on={p.show.bb} onClick={() => p.onToggle("bb")}>
-            {TEXT.bollinger}
-          </Btn>
-          {p.hasVolume && (
-            <Btn on={p.show.volume} onClick={() => p.onToggle("volume")}>
-              {TEXT.volume}
-            </Btn>
-          )}
-          <Btn on={p.show.rsi} onClick={() => p.onToggle("rsi")}>
-            {TEXT.rsi}
-          </Btn>
-          <Btn on={p.show.macd} onClick={() => p.onToggle("macd")}>
-            {TEXT.macd}
-          </Btn>
-        </div>
-      )}
     </div>
   );
 }

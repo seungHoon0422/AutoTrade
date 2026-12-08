@@ -1,7 +1,7 @@
 """API: POST /api/onboarding, GET /api/agent, GET /api/agent/harness, POST /api/runs, GET /api/runs/latest,
 GET /api/runs/{id}, GET /api/proposals/latest, POST /api/proposals/{id}/reject·/validate·/approve,
 PUT /api/settings/auto-apply, GET /api/agent/history, POST /api/agent/rollback,
-GET /api/stocks/search, GET /api/stocks/{market}/{code}, GET /api/home, GET /api/market, GET /api/market/{code} (D8·D11·D12·D13·D16~D19·D21·D32·D39·D42·D51·D53·D54·D55·D56·D62·D63·D69·D70·D41)."""
+GET /api/stocks/search, GET /api/stocks/{market}/{code}, GET /api/home, GET /api/market, GET /api/market/{code}, GET /api/board, GET /api/board/preview (D8·D11·D12·D13·D16~D19·D21·D32·D39·D42·D51·D53·D54·D55·D56·D62·D63·D69·D70·D41)."""
 from __future__ import annotations
 
 import json
@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt
 
-from . import backtest, chart, guardrails, harness_builder, listing, market, prices, proposals, runs, stocks, user_settings, versions
+from . import backtest, board, chart, guardrails, harness_builder, listing, market, prices, proposals, runs, stocks, user_settings, versions
 from .db import LOCAL_USER_ID, connect, utc_now
 
 router = APIRouter(prefix="/api")
@@ -404,6 +404,42 @@ def get_stock(
             status_code=503, content={"detail": "prices_unavailable", "stock": stocks.basics(e.listed)}
         )
     return {"stock": stock}
+
+
+@router.get("/board")
+def get_board(
+    market: Literal["kr", "us"] = Query("kr"),
+    sort: Literal["amount", "volume", "gainers", "losers", "cap"] = Query("amount"),
+    user_id: int = Depends(current_user_id),
+    source: listing.ListingSource = Depends(listing.listing_source),
+) -> dict[str, Any]:
+    """종목 메인 표 (S10b, D93~D99). 늘 200: state ok·not_connected(키 없음, 외부 호출 0)·unavailable.
+    형제 키 experience: 미리보기 차트 모양의 기본값(D91과 같은 규칙)."""
+    data = board.view(source, market, sort)
+    experience = "beginner"
+    try:
+        conn = connect()
+        try:
+            experience = stocks.experience(conn, user_id)
+        finally:
+            conn.close()
+    except Exception:
+        pass  # 부가 정보 (D56)
+    return {**data, "experience": experience}
+
+
+@router.get("/board/preview")
+def get_board_preview(
+    market: Literal["kr", "us"] = Query("kr"),
+    code: str = Query("", max_length=12),
+    source: listing.ListingSource = Depends(listing.listing_source),
+    quotes: prices.QuoteSource = Depends(prices.quote_source),
+) -> dict[str, Any]:
+    """미리보기 (D101): 지금 표 캐시 행에 있는 코드만, 아니면 null(외부 호출 0). 시세 실패도 null(화면은 차트 자리만 빔)."""
+    try:
+        return {"preview": board.preview(source, quotes, market, code)}
+    except Exception:
+        return {"preview": None}
 
 
 @router.get("/market")

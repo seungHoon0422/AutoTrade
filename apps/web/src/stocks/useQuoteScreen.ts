@@ -20,6 +20,7 @@ export interface QuoteData {
   experience: Experience;
   shares?: number | null;
   market_cap?: number | null;
+  amount?: { value: number; date: string } | null;
 }
 
 export type Failure<B> = { kind: "pricesError"; basics: B | null } | { kind: "listingError" } | { kind: "serverError" };

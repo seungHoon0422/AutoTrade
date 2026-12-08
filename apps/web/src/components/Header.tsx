@@ -4,10 +4,10 @@ import ModeBadge from "./ModeBadge";
 import NavTabs from "./NavTabs";
 import "./Header.css";
 
-export default function Header() {
+export default function Header({ wide = false }: { wide?: boolean }) {
   return (
     <header className="header">
-      <div className="container header-inner">
+      <div className={wide ? "container container--wide header-inner" : "container header-inner"}>
         <Logo />
         <NavTabs />
         <div className="header-end">

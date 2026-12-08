@@ -107,3 +107,16 @@ export function formatCap(value: number): string {
   if (eok) parts.push(`${withCommas(eok)}억`);
   return `${parts.join(" ")} 원`;
 }
+
+/** 거래대금·시가총액 짧게 (S10b 표): 1조 이상 "866.5조"(소수 한 자리, .0은 뺌), 1억 이상 "146억", 그 아래 "5,000만" */
+export function formatEok(value: number): string {
+  const abs = Math.abs(value);
+  const sign = value < 0 ? "−" : "";
+  if (abs >= 1e12) {
+    const jo = Math.round(abs / 1e11) / 10;
+    const [int, frac] = jo.toFixed(1).split(".");
+    return `${sign}${withCommas(Number(int))}${frac === "0" ? "" : `.${frac}`}조`;
+  }
+  if (abs >= 1e8) return `${sign}${withCommas(Math.round(abs / 1e8))}억`;
+  return `${sign}${withCommas(Math.round(abs / 1e4))}만`;
+}

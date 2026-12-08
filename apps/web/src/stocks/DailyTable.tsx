@@ -1,5 +1,6 @@
 /** 일별 시세 (S9a.design 4절): 최근 20거래일 일봉, 최신이 위. 봉·기간과 무관. 펼치기(숙련은 처음부터 펼침).
- * 색은 전날 대비에만. 375에선 표만 가로로 밀리고 날짜 칸은 고정. */
+ * 색은 전날 대비에만. 375에선 표만 가로로 밀리고 날짜 칸은 고정.
+ * panel(S10c, 1280 이상 오른쪽 패널): 제목 + 펼친 채, 날짜·종가·전날 대비·거래량 4열, 머리 고정·몸통만 패널 안 스크롤. */
 import type { DayRow } from "../api";
 import { formatCount, formatDate, formatNum, formatSignedPct } from "../format";
 import { TEXT } from "./stockText";
@@ -9,18 +10,23 @@ interface DailyTableProps {
   days: DayRow[];
   open: boolean;
   onToggle: () => void;
+  panel?: boolean;
 }
 
-export default function DailyTable({ decimals, days, open, onToggle }: DailyTableProps) {
+export default function DailyTable({ decimals, days, open, onToggle, panel = false }: DailyTableProps) {
   const hasVolume = days.some((d) => d.volume !== null);
   const topYear = days[0]?.date.slice(0, 4);
   const n = (v: number) => formatNum(v, decimals);
   return (
-    <section className="stock-daily">
-      <button type="button" className="stock-daily-toggle" aria-expanded={open} onClick={onToggle}>
-        {open ? TEXT.dailyClose : TEXT.dailyOpen}
-      </button>
-      {open && (
+    <section className={panel ? "stock-daily stock-daily--panel" : "stock-daily"}>
+      {panel ? (
+        <h2 className="stock-daily-title">{TEXT.dailyTitle}</h2>
+      ) : (
+        <button type="button" className="stock-daily-toggle" aria-expanded={open} onClick={onToggle}>
+          {open ? TEXT.dailyClose : TEXT.dailyOpen}
+        </button>
+      )}
+      {(open || panel) && (
         <div className="stock-daily-scroll">
           <table className="stock-daily-table">
             <caption className="sim-sr">{TEXT.dailyCaption}</caption>
@@ -29,9 +35,9 @@ export default function DailyTable({ decimals, days, open, onToggle }: DailyTabl
                 <th scope="col">{TEXT.dailyDate}</th>
                 <th scope="col">{TEXT.close}</th>
                 <th scope="col">{TEXT.dailyChange}</th>
-                <th scope="col">{TEXT.open}</th>
-                <th scope="col">{TEXT.high}</th>
-                <th scope="col">{TEXT.low}</th>
+                {!panel && <th scope="col">{TEXT.open}</th>}
+                {!panel && <th scope="col">{TEXT.high}</th>}
+                {!panel && <th scope="col">{TEXT.low}</th>}
                 {hasVolume && <th scope="col">{TEXT.volume}</th>}
               </tr>
             </thead>
@@ -54,9 +60,9 @@ export default function DailyTable({ decimals, days, open, onToggle }: DailyTabl
                     <th scope="row">{formatDate(d.date, d.date.slice(0, 4) !== topYear)}</th>
                     <td>{n(d.close)}</td>
                     <td>{change}</td>
-                    <td>{n(d.open)}</td>
-                    <td>{n(d.high)}</td>
-                    <td>{n(d.low)}</td>
+                    {!panel && <td>{n(d.open)}</td>}
+                    {!panel && <td>{n(d.high)}</td>}
+                    {!panel && <td>{n(d.low)}</td>}
                     {hasVolume && <td>{d.volume === null ? "–" : formatCount(d.volume)}</td>}
                   </tr>
                 );

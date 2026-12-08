@@ -10,9 +10,11 @@ import {
 } from "../api";
 import ErrorLine from "../components/ErrorLine";
 import Page, { usePageTitle } from "../components/Page";
+import { useMedia, WIDE } from "../components/useMedia";
 import { stockMoney } from "./money";
 import QuoteBody from "./QuoteBody";
 import RelationLine from "./RelationLine";
+import StockHead from "./StockHead";
 import StockSearch from "./StockSearch";
 import { EXCHANGE, TEXT } from "./stockText";
 import { useQuoteScreen, type Failure, type QuoteScreen } from "./useQuoteScreen";
@@ -39,6 +41,7 @@ export default function StockPage() {
   const market = isMarket(rawMarket) ? rawMarket : null;
   const code = rawCode.toUpperCase();
   const stockKey = `${rawMarket}/${code}`;
+  const wide = useMedia(WIDE); // 1280 이상: 머리 한 줄 + [차트 | 패널] (S10c)
 
   const q = useQuoteScreen<Stock, StockBasics>({
     key: stockKey,
@@ -72,13 +75,25 @@ export default function StockPage() {
   const ready = current?.kind === "ready" ? current.data : null;
   const basics: StockBasics | null = ready ?? (current?.kind === "pricesError" ? current.basics : null);
   if (!basics) return null;
+  const codeLine = (
+    <p className="stock-code-line">
+      <span>{basics.code}</span>
+      <span>{EXCHANGE[basics.exchange]}</span>
+    </p>
+  );
+  const headWide = wide && ready !== null;
   return (
-    <Page title={basics.name} focusKey={stockKey} lead={lead}>
-      <div className="stocks-col">
-        <p className="stock-code-line">
-          <span>{basics.code}</span>
-          <span>{EXCHANGE[basics.exchange]}</span>
-        </p>
+    <Page
+      title={basics.name}
+      focusKey={stockKey}
+      lead={lead}
+      headingSize={headWide ? "small" : "default"}
+      renderHeading={(h1) =>
+        headWide ? <StockHead h1={h1} data={ready} money={stockMoney(ready.market)} codeLine={codeLine} showAmount={ready.market === "kr"} /> : h1
+      }
+    >
+      <div className={headWide ? "stocks-col stocks-col--wide" : "stocks-col"}>
+        {!headWide && codeLine}
         {!ready ? (
           <ErrorLine
             className="stock-head-gap"
@@ -93,6 +108,7 @@ export default function StockPage() {
             money={stockMoney(ready.market)}
             q={q}
             relation={ready.relation && <RelationLine relation={ready.relation} />}
+            wide={wide}
           />
         )}
       </div>

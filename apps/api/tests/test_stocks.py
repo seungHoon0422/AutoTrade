@@ -726,14 +726,19 @@ def _calls(tree):
 
 
 def test_shares_only_in_listing_and_stocks_and_never_sorted():
-    """상장주식수는 listing·stocks에만. backtest의 `shares`는 모의매매 보유 수량(다른 뜻)이라 판단 코드는 빼고 본다:
-    판단 코드는 표시 모듈을 아예 import하지 못한다(아래 경계 테스트)."""
+    """상장주식수는 listing·stocks·board·toss에만 (D84·D100). backtest의 `shares`는 모의매매 보유 수량(다른 뜻)이라
+    판단 코드는 빼고 본다: 판단 코드는 표시 모듈을 아예 import하지 못한다(아래 경계 테스트).
+    sort·sorted·min·max·heapq 안의 `shares`는 board.cap_order 한 함수만(시가총액 탭)."""
     users = sorted(p.name for p in PY_FILES if p not in DECISION_FILES and "shares" in p.read_text("utf-8"))
-    assert users == ["listing.py", "stocks.py"]
+    assert users == ["board.py", "listing.py", "stocks.py", "toss.py"]
     for name in users:
         tree = ast.parse((APP_DIR / name).read_text("utf-8"))
+        allowed = set()
+        if name == "board.py":
+            cap = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "cap_order")
+            allowed = {id(n) for n in ast.walk(cap)}
         for fn, owner, node in _calls(tree):
-            if fn in ("sort", "sorted", "min", "max") or owner == "heapq":
+            if (fn in ("sort", "sorted", "min", "max") or owner == "heapq") and id(node) not in allowed:
                 assert "shares" not in ast.unparse(node), (name, ast.unparse(node))
 
 
@@ -770,8 +775,9 @@ def _imports(path):
 PY_FILES = sorted(APP_DIR.rglob("*.py"))
 DECISION_FILES = [APP_DIR / f for f in ("backtest.py", "runs.py", "proposer.py", "proposals.py", "versions.py")]
 DECISION_FILES += sorted((APP_DIR / "guardrails").glob("*.py"))
-DISPLAY = {"listing", "stocks", "chart", "market"}  # 표시 모듈 (D90)
-DISPLAY_WORDS = ("QuoteSource", "FdrQuotes", "FakeQuotes", "quote_source", "Instrument", "Candle")
+DISPLAY = {"listing", "stocks", "chart", "market", "board", "toss"}  # 표시 모듈 (D90·D100)
+DISPLAY_WORDS = ("QuoteSource", "FdrQuotes", "FakeQuotes", "quote_source", "Instrument", "Candle",
+                 "TossClient", "toss_client", "board_source")
 
 
 def _uses_display(path):
@@ -789,7 +795,7 @@ def test_fdr_only_in_prices_and_listing():
 def test_decision_code_does_not_see_display_quotes():
     for path in DECISION_FILES:
         names = _imports(path)
-        assert not [n for n in names if re.search(r"\b(listing|stocks|chart|market)\b", n)], path.name
+        assert not [n for n in names if re.search(r"\b(listing|stocks|chart|market|board|toss)\b", n)], path.name
         text = path.read_text("utf-8")
         assert not [w for w in DISPLAY_WORDS if w in text], path.name
 
@@ -822,7 +828,8 @@ def _snapshot(root):
 def test_backtest_cache_untouched_by_stock_screen(client, tmp_path):
     """표시용 시세는 data/prices(백테스트 캐시)에 닿지 않는다 (D27·D72)."""
     before = _snapshot(prices.DEFAULT_CACHE_DIR)
-    for path in ("/api/stocks/kr/005930", "/api/stocks/us/AAPL?range=3y&interval=w", "/api/stocks/kr/000660"):
+    for path in ("/api/stocks/kr/005930", "/api/stocks/us/AAPL?range=3y&interval=w", "/api/stocks/kr/000660",
+                 "/api/board?sort=amount", "/api/board?sort=cap", "/api/board/preview?market=kr&code=005930"):
         assert client.get(path).status_code == 200
     q = FdrQuotes(tmp_path / "quotes", fetch=lambda *a: RAW, now=Clock(NOW))
     q.daily(SAMSUNG)
