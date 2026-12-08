@@ -8,6 +8,7 @@ import { DEFAULT_PATH } from "./menu";
 import OnboardingPage from "./onboarding/OnboardingPage";
 import ProposalPage from "./proposals/ProposalPage";
 import SimulationPage from "./simulation/SimulationPage";
+import IndexPage from "./stocks/IndexPage";
 import StockPage from "./stocks/StockPage";
 import StocksPage from "./stocks/StocksPage";
 
@@ -18,6 +19,7 @@ export default function App() {
       <Route element={<AppShell />}>
         <Route path="/" element={<HomePage />} />
         <Route path="/stocks" element={<StocksPage />} />
+        <Route path="/stocks/index/:code" element={<IndexPage />} />
         <Route path="/stocks/:market/:code" element={<StockPage />} />
         {/* 모의매매 안: 하위 탭 "결과 / 판단 기록" */}
         <Route path="/simulation" element={<SimulationPage />} />

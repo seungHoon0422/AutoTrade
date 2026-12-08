@@ -2,6 +2,8 @@
 
 - FdrListing: FinanceDataReader StockListing → data/listings/fdr/{kr|us}.json (덮어쓰기). 낡으면 낡은 것을
   그대로 쓰고 배경에서 갱신한다. 검색 요청은 네트워크를 기다리지 않는다.
+- 국내 상장주식수(S9a, D84)는 목록 파일 행의 4번째 칸. `Listed`(검색·찾기 결과)엔 넣지 않고 shares_of()로만 낸다.
+  검색 순서·어떤 목록에도 정렬 기준으로 쓰이지 않는다(테스트로 막음).
 - FakeListing: fixtures/fake_stocks.json (AUTOTRADE_PRICES=fake). 실제 값 아님.
 목록은 백테스트 입력이 아니다. 판단 코드(backtest·runs·proposer·proposals·versions·guardrails)는
 이 모듈을 import하지 않는다 (D72).
@@ -52,6 +54,15 @@ class Listed(TypedDict):
     name: str
 
 
+class Fetched(Listed, total=False):
+    """외부에서 받은 목록 한 줄. 국내만 상장주식수가 붙어 온다(저장용, Listed로 내보내지 않음)."""
+
+    shares: int | None
+
+
+LISTING_FORMAT = 2  # 목록 파일 형식. 다르면(S7a, 상장주식수 칸 없음) 행은 쓰고 낡은 것으로 본다 (D84)
+
+
 class ListingUnavailable(Exception):
     """그 시장 목록 파일이 아예 없음 → 503 listing_unavailable."""
 
@@ -61,15 +72,28 @@ class ListingSource(Protocol):
 
     def rows(self, market: Market) -> list[Listed]: ...
 
+    def shares_of(self, market: Market, code: str) -> int | None: ...
+
+
+def _shares(value: Any) -> int | None:
+    """상장주식수: 숫자가 아니거나 0 이하·NaN → None."""
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return None
+    if n != n or n <= 0:
+        return None
+    return int(n)
+
 
 # ---- FinanceDataReader -------------------------------------------------------
 
 KR_EXCHANGES = {"KOSPI": "KOSPI", "KOSDAQ": "KOSDAQ", "KOSDAQ GLOBAL": "KOSDAQ"}  # KONEX 제외
 
 
-def kr_rows(records: Iterable[dict[str, Any]]) -> list[Listed]:
-    """StockListing('KRX') 행 → Listed. 6자리 영숫자 코드, KOSPI·KOSDAQ(GLOBAL 포함)만."""
-    out: list[Listed] = []
+def kr_rows(records: Iterable[dict[str, Any]]) -> list[Fetched]:
+    """StockListing('KRX') 행 → Fetched. 6자리 영숫자 코드, KOSPI·KOSDAQ(GLOBAL 포함)만. `Stocks` = 상장주식수."""
+    out: list[Fetched] = []
     seen: set[str] = set()
     for r in records:
         code = str(r.get("Code", "")).strip().upper()
@@ -78,7 +102,8 @@ def kr_rows(records: Iterable[dict[str, Any]]) -> list[Listed]:
         if exchange is None or not name or not CODE_RE["kr"].match(code) or code in seen:
             continue
         seen.add(code)
-        out.append({"market": "kr", "exchange": exchange, "code": code, "name": name})  # type: ignore[typeddict-item]
+        out.append({"market": "kr", "exchange": exchange, "code": code, "name": name,  # type: ignore[typeddict-item]
+                    "shares": _shares(r.get("Stocks"))})
     return out
 
 
@@ -97,7 +122,7 @@ def us_rows(by_exchange: Iterable[tuple[Exchange, Iterable[dict[str, Any]]]]) ->
     return out
 
 
-def _fdr_listing(market: Market) -> list[Listed]:
+def _fdr_listing(market: Market) -> list[Fetched]:
     import FinanceDataReader as fdr  # 지연 import: 앱 시작·테스트에서 pandas를 안 불러옴 (D35)
 
     if market == "kr":
@@ -119,7 +144,7 @@ class FdrListing:
     def __init__(
         self,
         cache_dir: Path = DEFAULT_LISTING_DIR,
-        fetch: Callable[[Market], list[Listed]] = _fdr_listing,
+        fetch: Callable[[Market], list[Fetched]] = _fdr_listing,
         now: Callable[[], datetime] = _now_utc,
         timeout_s: float = LISTING_TIMEOUT_S,
     ) -> None:
@@ -130,12 +155,14 @@ class FdrListing:
         self._guard = threading.Lock()
         self._running: set[str] = set()
         self._failed_at: dict[str, float] = {}
-        self._mem: dict[str, tuple[int, str, list[Listed]]] = {}  # market → (mtime_ns, fetched_at, rows)
+        # market → (mtime_ns, fetched_at, 형식이 맞나, rows, 코드 → 상장주식수)
+        self._mem: dict[str, tuple[int, str, bool, list[Listed], dict[str, int]]] = {}
 
     def _path(self, market: Market) -> Path:
         return self.cache_dir / self.name / f"{market}.json"
 
-    def _load(self, market: Market) -> tuple[str, list[Listed]] | None:
+    def _load(self, market: Market) -> tuple[str, bool, list[Listed], dict[str, int]] | None:
+        """(fetched_at, 형식이 맞나, 행, 상장주식수). 옛 형식(칸 3개)은 행만 쓰고 상장주식수는 비움 (D84)."""
         path = self._path(market)
         try:
             mtime = path.stat().st_mtime_ns
@@ -143,18 +170,23 @@ class FdrListing:
             return None
         hit = self._mem.get(market)
         if hit is not None and hit[0] == mtime:
-            return hit[1], hit[2]
+            return hit[1:]
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            rows: list[Listed] = [
-                {"market": market, "exchange": ex, "code": code, "name": name}  # type: ignore[typeddict-item]
-                for code, name, ex in data["rows"]
-            ]
+            current = data.get("format") == LISTING_FORMAT
+            rows: list[Listed] = []
+            shares: dict[str, int] = {}
+            for row in data["rows"]:
+                code, name, ex = row[0], row[1], row[2]
+                rows.append({"market": market, "exchange": ex, "code": code, "name": name})  # type: ignore[typeddict-item]
+                n = _shares(row[3]) if current and len(row) > 3 else None
+                if n is not None:
+                    shares[code] = n
             fetched_at = str(data["fetched_at"])
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
             return None
-        self._mem[market] = (mtime, fetched_at, rows)
-        return fetched_at, rows
+        self._mem[market] = (mtime, fetched_at, current, rows, shares)
+        return fetched_at, current, rows, shares
 
     def _fresh(self, fetched_at: str) -> bool:
         try:
@@ -163,13 +195,25 @@ class FdrListing:
             return False
         return got.astimezone(KST).date() == self.now().astimezone(KST).date()
 
+    def _ok(self, loaded: tuple[str, bool, list[Listed], dict[str, int]] | None) -> bool:
+        return loaded is not None and loaded[1] and self._fresh(loaded[0])
+
     def rows(self, market: Market) -> list[Listed]:
         loaded = self._load(market)
-        if loaded is None or not self._fresh(loaded[0]):
+        if not self._ok(loaded):
             self.refresh_if_stale(market)  # 배경에서. 기다리지 않는다
         if loaded is None:
             raise ListingUnavailable(market)
-        return loaded[1]
+        return loaded[2]
+
+    def shares_of(self, market: Market, code: str) -> int | None:
+        """국내 상장주식수, 없으면 None. 한 종목 화면에서만 부른다 (D84). ListingUnavailable."""
+        if market != "kr":
+            return None
+        loaded = self._load(market)
+        if loaded is None:
+            raise ListingUnavailable(market)
+        return loaded[3].get(code)
 
     def refresh_if_stale(self, market: Market) -> threading.Thread | None:
         """낡았거나 없으면 배경 갱신을 시작한다. 시장별 동시 1개, 실패 후 10분 대기. 시작한 스레드(없으면 None)."""
@@ -179,8 +223,7 @@ class FdrListing:
             failed = self._failed_at.get(market)
             if failed is not None and time.monotonic() - failed < LISTING_RETRY_S:
                 return None
-            loaded = self._load(market)
-            if loaded is not None and self._fresh(loaded[0]):
+            if self._ok(self._load(market)):
                 return None
             self._running.add(market)
         t = threading.Thread(target=self._refresh, args=(market,), name=f"listing-{market}", daemon=True)
@@ -204,15 +247,15 @@ class FdrListing:
             with self._guard:
                 self._running.discard(market)
 
-    def _write(self, market: Market, rows: list[Listed]) -> None:
+    def _write(self, market: Market, rows: list[Fetched]) -> None:
         path = self._path(market)
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(f".tmp{os.getpid()}")
         tmp.write_text(
             json.dumps(
-                {"source": self.name, "market": market,
+                {"format": LISTING_FORMAT, "source": self.name, "market": market,
                  "fetched_at": self.now().astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                 "rows": [[r["code"], r["name"], r["exchange"]] for r in rows]},
+                 "rows": [[r["code"], r["name"], r["exchange"], r.get("shares")] for r in rows]},
                 ensure_ascii=False,
             ),
             encoding="utf-8",
@@ -235,6 +278,13 @@ class FakeListing:
             for s in data["stocks"]
             if s["market"] == market
         ]
+
+    def shares_of(self, market: Market, code: str) -> int | None:
+        if market != "kr":
+            return None
+        data = json.loads(self.fixture_path.read_text(encoding="utf-8"))
+        stock = next((s for s in data["stocks"] if s["market"] == market and s["code"] == code), None)
+        return None if stock is None else _shares(stock.get("shares"))
 
 
 _FDR_LISTING: FdrListing | None = None

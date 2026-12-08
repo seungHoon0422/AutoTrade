@@ -351,19 +351,49 @@ export interface ClosePoint {
   close: number;
 }
 
-export type ChartRange = "1m" | "3m" | "1y" | "5y";
+export type ChartRange = "1m" | "3m" | "6m" | "1y" | "3y" | "5y";
+/** 봉 단위: 일·주·월 */
+export type ChartInterval = "d" | "w" | "m";
+
+/** 봉 한 개: 날짜(묶음의 첫 거래일), 시가, 고가, 저가, 종가, 거래량(없으면 null) */
+export type Candle = [string, number, number, number, number, number | null];
+
+/** 날짜와 그날 고가(최고) 또는 저가(최저) */
+export interface PricePoint {
+  date: string;
+  price: number;
+}
 
 export interface StockChart {
   range: ChartRange;
-  /** 날짜 오름차순, 줄이지 않음 (D73) */
-  points: [string, number][];
+  interval: ChartInterval;
+  /** 고른 봉 단위의 캐시 전부, 날짜 오름차순 (D82). 지표 계산용 앞 봉 포함 */
+  bars: Candle[];
+  /** 기간 첫 봉 순번. 화면엔 bars[from:]만 보인다 */
+  from: number;
+  /** 기간 안 일봉 기준 (봉 단위와 무관) */
   first: ClosePoint;
   last: ClosePoint;
-  /** 종가 기준, 같으면 이른 날짜 */
-  high: ClosePoint;
-  low: ClosePoint;
+  high: PricePoint;
+  low: PricePoint;
   change: number;
   change_pct: number;
+}
+
+/** 하루 시세 (마지막 날, 일별 시세 한 줄) */
+export interface DayQuote {
+  date: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number | null;
+}
+
+export interface DayRow extends DayQuote {
+  /** 전날 대비. 앞 봉이 없으면 null */
+  change: number | null;
+  change_pct: number | null;
 }
 
 /** 내 에이전트와의 관계 (D75). 서버는 사실만, 문구는 화면에서 */
@@ -380,13 +410,24 @@ export interface StockRelation {
 
 export interface Stock extends StockBasics {
   currency: "KRW" | "USD";
-  last: ClosePoint;
+  /** 가격 소수 자릿수: 국내 0, 미국 2 (D80) */
+  decimals: number;
+  last: DayQuote;
   /** 직전 봉. 봉이 하나뿐이면 null (change·change_pct도 null) */
   prev: ClosePoint | null;
   change: number | null;
   change_pct: number | null;
+  /** 52주 최고·최저 (일봉 고가·저가) */
+  w52: { high: PricePoint; low: PricePoint };
+  /** 국내만. 못 받았거나 미국이면 null */
+  shares: number | null;
+  market_cap: number | null;
   chart: StockChart;
+  /** 최근 20거래일, 최신 먼저 */
+  days: DayRow[];
   relation: StockRelation | null;
+  /** 화면 기본값을 정할 사용자 경험(에이전트 없으면 beginner) */
+  experience: Experience;
 }
 
 /** 종목 목록 파일을 아직 받지 못함 (503 listing_unavailable) */
@@ -415,8 +456,13 @@ export async function searchStocks(q: string): Promise<StockBasics[]> {
 
 /** 종목 화면 하나 (D70). 없는 종목 → null. 503 listing_unavailable → ListingUnavailableError,
  * 503 prices_unavailable → StockPricesError(기본값 포함). 그 밖은 throw. */
-export async function getStock(market: Market, code: string, range: ChartRange): Promise<Stock | null> {
-  const path = `/api/stocks/${market}/${encodeURIComponent(code)}?range=${range}`;
+export async function getStock(
+  market: Market,
+  code: string,
+  range: ChartRange,
+  interval: ChartInterval,
+): Promise<Stock | null> {
+  const path = `/api/stocks/${market}/${encodeURIComponent(code)}?range=${range}&interval=${interval}`;
   const res = await request(path, {}, STOCK_TIMEOUT_MS);
   if (res.ok) return ((await res.json()) as { stock: Stock | null }).stock;
   if (res.status === 503) {
@@ -447,4 +493,70 @@ export async function getHome(): Promise<Home> {
   const res = await request("/api/home");
   if (!res.ok) throw new Error(`GET /api/home ${res.status}`);
   return (await res.json()) as Home;
+}
+
+/* ---- 시장 (S9b, D86·D87) ---- */
+
+export type IndexUnit = "point" | "KRW";
+
+/** 지수·환율 기본값 (시세 실패 때도 이름을 띄울 수 있게) */
+export interface IndexBasics {
+  code: string;
+  name: string;
+  kind: "index" | "fx";
+  unit: IndexUnit;
+}
+
+/** /stocks 칸 하나. 받지 못하면 error만 */
+export interface MarketItem extends IndexBasics {
+  decimals: number;
+  last?: ClosePoint;
+  prev?: ClosePoint | null;
+  change?: number | null;
+  change_pct?: number | null;
+  /** 마지막 봉 − 1개월 이상 종가 */
+  spark?: [string, number][];
+  error?: "prices_unavailable";
+}
+
+/** 지수 화면: 종목 화면 숫자 부분과 같은 모양(시가총액·관계 없음) */
+export interface IndexView extends IndexBasics {
+  currency: "KRW" | null;
+  decimals: number;
+  last: DayQuote;
+  prev: ClosePoint | null;
+  change: number | null;
+  change_pct: number | null;
+  w52: { high: PricePoint; low: PricePoint };
+  chart: StockChart;
+  days: DayRow[];
+  experience: Experience;
+}
+
+export class IndexPricesError extends PricesUnavailableError {
+  index: IndexBasics | null;
+  constructor(index: IndexBasics | null) {
+    super("prices_unavailable");
+    this.index = index;
+  }
+}
+
+const MARKET_TIMEOUT_MS = 15_000;
+
+/** 시장 칸 6개. 늘 200(칸마다 error). 그 밖은 throw */
+export async function getMarket(): Promise<MarketItem[]> {
+  const res = await request("/api/market", {}, MARKET_TIMEOUT_MS);
+  if (res.ok) return ((await res.json()) as { items: MarketItem[] }).items;
+  throw new Error(`GET /api/market ${res.status}`);
+}
+
+/** 지수 화면 하나. 표에 없는 코드 → null. 503 prices_unavailable → IndexPricesError(기본값 포함) */
+export async function getMarketIndex(code: string, range: ChartRange, interval: ChartInterval): Promise<IndexView | null> {
+  const res = await request(`/api/market/${encodeURIComponent(code)}?range=${range}&interval=${interval}`, {}, STOCK_TIMEOUT_MS);
+  if (res.ok) return ((await res.json()) as { index: IndexView | null }).index;
+  if (res.status === 503) {
+    const body = (await res.json().catch(() => ({}))) as { detail?: unknown; index?: IndexBasics };
+    if (body.detail === "prices_unavailable") throw new IndexPricesError(body.index ?? null);
+  }
+  throw new Error(`GET /api/market/${code} ${res.status}`);
 }

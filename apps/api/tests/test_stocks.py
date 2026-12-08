@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import listing, prices, stocks
+from app import chart, listing, prices, stocks
 from app.listing import FdrListing, ListingUnavailable
 from app.main import app
 from app.prices import FakeQuotes, FdrQuotes, PriceError
@@ -88,24 +88,71 @@ def test_listing_unavailable_503(client, no_listing):
     assert res.json() == {"detail": "listing_unavailable"}
 
 
-# ---- 종목 머리 (D70·D73) -------------------------------------------------------
+# ---- 종목 머리 (D70·D73·D81) ---------------------------------------------------
+
+def _ref(code, market="kr"):
+    """가짜 시세 공식을 테스트 쪽에서 따로 계산 (arch 9절). [(날짜, 시, 고, 저, 종, 거래량)]"""
+    data = json.loads(prices.STOCKS_FIXTURE_PATH.read_text("utf-8"))
+    q = next(s for s in data["stocks"] if s["code"] == code)["quote"]
+    out, prev = [], None
+    for i, day in enumerate(FakeQuotes.dates(data["end"])):
+        c = q["base"] + q["step"] * abs((i + q["phase"]) % 40 - 20)
+        o = c if prev is None else prev
+        out.append((day, o, max(o, c) + q["step"], min(o, c) - q["step"], c,
+                    q["volume"] * (1 + (i + q["phase"]) % 5)))
+        prev = c
+    return out
+
 
 def test_head_005930_up(client):
     stock = client.get("/api/stocks/kr/005930").json()["stock"]
-    assert {k: stock[k] for k in ("market", "exchange", "code", "name", "currency")} == {
-        "market": "kr", "exchange": "KOSPI", "code": "005930", "name": "삼성전자", "currency": "KRW"}
-    assert stock["last"] == {"date": "2026-12-04", "close": 59500}
+    assert {k: stock[k] for k in ("market", "exchange", "code", "name", "currency", "decimals")} == {
+        "market": "kr", "exchange": "KOSPI", "code": "005930", "name": "삼성전자", "currency": "KRW", "decimals": 0}
+    assert stock["last"] == {"date": "2026-12-04", "open": 59000, "high": 60000, "low": 58500, "close": 59500,
+                             "volume": 5000000}
     assert stock["prev"] == {"date": "2026-12-03", "close": 59000}
     assert (stock["change"], stock["change_pct"]) == (500, 0.85)
+    assert stock["shares"] == 5_000_000_000
+    assert stock["market_cap"] == 5_000_000_000 * 59500
+    assert stock["experience"] == "beginner"
 
 
 def test_head_aapl_down(client):
     """fake_stocks.json phase: 005930 마지막 날 상승, AAPL 마지막 날 하락 (arch 6절)."""
     stock = client.get("/api/stocks/us/AAPL").json()["stock"]
-    assert stock["currency"] == "USD"
-    assert stock["last"] == {"date": "2026-12-04", "close": 161.25}
+    assert stock["currency"] == "USD" and stock["decimals"] == 2
+    assert stock["last"] == {"date": "2026-12-04", "open": 162.5, "high": 163.75, "low": 160.0, "close": 161.25,
+                             "volume": 20000000}
     assert stock["prev"] == {"date": "2026-12-03", "close": 162.5}
     assert (stock["change"], stock["change_pct"]) == (-1.25, -0.77)
+    assert stock["shares"] is None and stock["market_cap"] is None
+
+
+def test_market_cap_hidden_without_shares(client):
+    stock = client.get("/api/stocks/kr/247540").json()["stock"]
+    assert stock["shares"] is None and stock["market_cap"] is None
+    assert stock["last"]["close"] > 0
+
+
+def test_w52_by_high_low(client):
+    stock = client.get("/api/stocks/kr/005930").json()["stock"]
+    ref = [b for b in _ref("005930") if b[0] >= "2025-12-04"]
+    hi = max(ref, key=lambda b: (b[2], -ref.index(b)))
+    lo = min(ref, key=lambda b: (b[3], ref.index(b)))
+    assert stock["w52"] == {"high": {"date": hi[0], "price": hi[2]}, "low": {"date": lo[0], "price": lo[3]}}
+    assert stock["w52"] == {"high": {"date": "2026-01-05", "price": 60500},
+                            "low": {"date": "2025-12-08", "price": 49500}}
+
+
+def test_days_table(client):
+    days = client.get("/api/stocks/kr/005930").json()["stock"]["days"]
+    assert len(days) == 20
+    assert days[0] == {"date": "2026-12-04", "open": 59000, "high": 60000, "low": 58500, "close": 59500,
+                       "volume": 5000000, "change": 500, "change_pct": 0.85}
+    assert (days[-1]["date"], days[-1]["close"], days[-1]["change"], days[-1]["change_pct"]) == (
+        "2026-11-09", 50000, -500, -0.99)
+    ref = _ref("005930")[-20:][::-1]
+    assert [(d["date"], d["open"], d["high"], d["low"], d["close"], d["volume"]) for d in days] == ref
 
 
 def test_prices_unavailable_carries_basics(client):
@@ -127,7 +174,19 @@ def test_unknown_or_bad_format_is_null(client, path):
 def test_market_and_range_validation(client):
     assert client.get("/api/stocks/jp/AAPL").status_code == 422
     assert client.get("/api/stocks/kr/005930", params={"range": "2y"}).status_code == 422
-    assert client.get("/api/stocks/kr/005930").json()["stock"]["chart"]["range"] == "1y"
+    assert client.get("/api/stocks/kr/005930", params={"interval": "x"}).status_code == 422
+    ch = client.get("/api/stocks/kr/005930").json()["stock"]["chart"]
+    assert (ch["range"], ch["interval"]) == ("1y", "d")
+
+
+@pytest.mark.parametrize("rng, interval, ok", [
+    ("1m", "d", True), ("6m", "d", True), ("3y", "d", True),
+    ("1m", "w", False), ("3m", "w", True), ("5y", "w", True),
+    ("1m", "m", False), ("3m", "m", False), ("6m", "m", False), ("1y", "m", True), ("5y", "m", True),
+])
+def test_range_interval_combinations(client, rng, interval, ok):
+    res = client.get("/api/stocks/kr/005930", params={"range": rng, "interval": interval})
+    assert res.status_code == (200 if ok else 422)
 
 
 def test_not_listed_code_never_reaches_quotes(client):
@@ -137,9 +196,9 @@ def test_not_listed_code_never_reaches_quotes(client):
     class Spy:
         name = "spy"
 
-        def daily(self, market, code):
-            calls.append(code)
-            return FakeQuotes().daily(market, code)
+        def daily(self, inst):
+            calls.append(inst.code)
+            return FakeQuotes().daily(inst)
 
     app.dependency_overrides[prices.quote_source] = lambda: Spy()
     try:
@@ -153,34 +212,86 @@ def test_not_listed_code_never_reaches_quotes(client):
         app.dependency_overrides.pop(prices.quote_source, None)
 
 
-# ---- 차트 (S7b, D73) ----------------------------------------------------------
+# ---- 차트 (S7b·S9a, D73·D81·D82) -----------------------------------------------
 
 @pytest.mark.parametrize("market, code, rng, n, first, high, low, change, pct", [
-    ("kr", "005930", "1m", 23, ("2026-11-04", 51500), ("2026-12-04", 59500), ("2026-11-09", 50000), 8000, 15.53),
-    ("kr", "005930", "3m", 66, ("2026-09-04", 53000), ("2026-10-12", 60000), ("2026-09-14", 50000), 6500, 12.26),
-    ("kr", "005930", "1y", 262, ("2025-12-04", 51000), ("2026-01-05", 60000), ("2025-12-08", 50000), 8500, 16.67),
-    ("kr", "005930", "5y", 1305, ("2021-12-06", 52500), ("2022-01-10", 60000), ("2021-12-13", 50000), 7000, 13.33),
-    ("kr", "035720", "1y", 262, ("2025-12-04", 33900), ("2025-12-15", 36000), ("2026-01-12", 30000), -2100, -6.19),
-    ("us", "BRK-B", "1m", 23, ("2026-11-04", 377.0), ("2026-11-19", 410.0), ("2026-11-04", 377.0), 0.0, 0.0),
+    ("kr", "005930", "1m", 23, ("2026-11-04", 51500), ("2026-12-04", 60000), ("2026-11-09", 49500), 8000, 15.53),
+    ("kr", "005930", "3m", 66, ("2026-09-04", 53000), ("2026-10-12", 60500), ("2026-09-14", 49500), 6500, 12.26),
+    ("kr", "005930", "6m", 132, ("2026-06-04", 54000), ("2026-06-22", 60500), ("2026-07-20", 49500), 5500, 10.19),
+    ("kr", "005930", "1y", 262, ("2025-12-04", 51000), ("2026-01-05", 60500), ("2025-12-08", 49500), 8500, 16.67),
+    ("kr", "005930", "3y", 785, ("2023-12-04", 52500), ("2024-01-08", 60500), ("2023-12-11", 49500), 7000, 13.33),
+    ("kr", "005930", "5y", 1305, ("2021-12-06", 52500), ("2022-01-10", 60500), ("2021-12-13", 49500), 7000, 13.33),
+    ("kr", "035720", "1y", 262, ("2025-12-04", 33900), ("2025-12-15", 36300), ("2026-01-12", 29700), -2100, -6.19),
+    ("us", "BRK-B", "1m", 23, ("2026-11-04", 377.0), ("2026-11-19", 413.0), ("2026-11-04", 371.0), 0.0, 0.0),
 ])
 def test_chart_values(client, market, code, rng, n, first, high, low, change, pct):
     stock = client.get(f"/api/stocks/{market}/{code}", params={"range": rng}).json()["stock"]
     ch = stock["chart"]
-    assert ch["range"] == rng
-    assert len(ch["points"]) == n
-    assert ch["points"][0] == list(first)
+    assert ch["range"] == rng and ch["interval"] == "d"
+    shown = ch["bars"][ch["from"]:]
+    assert len(shown) == n
+    assert ch["bars"][ch["from"] - 1][0] < first[0] if ch["from"] else True
+    assert shown[0][0] == first[0] and shown[0][4] == first[1]
     assert ch["first"] == {"date": first[0], "close": first[1]}
     assert ch["last"] == {"date": "2026-12-04", "close": stock["last"]["close"]}
-    assert ch["high"] == {"date": high[0], "close": high[1]}
-    assert ch["low"] == {"date": low[0], "close": low[1]}  # 같은 값이면 이른 날짜
+    assert ch["high"] == {"date": high[0], "price": high[1]}  # 고가 기준, 같은 값이면 이른 날짜
+    assert ch["low"] == {"date": low[0], "price": low[1]}  # 저가 기준
     assert (ch["change"], ch["change_pct"]) == (change, pct)
+
+
+def test_chart_bars_are_whole_cache(client):
+    """지표 여유 봉: bars는 캐시 첫날부터 전부 (D82). 기간을 바꿔도 bars는 같고 from만 바뀐다."""
+    a = client.get("/api/stocks/kr/005930", params={"range": "1m"}).json()["stock"]["chart"]
+    b = client.get("/api/stocks/kr/005930", params={"range": "5y"}).json()["stock"]["chart"]
+    assert a["bars"] == b["bars"]
+    assert len(a["bars"]) == 1320
+    assert [tuple(x) for x in a["bars"]] == _ref("005930")
+    assert a["from"] == 1320 - 23 and b["from"] == 1320 - 1305
+
+
+def test_weekly_and_monthly_groups(client):
+    """스펙 QA 2: 주·월봉 묶기 (005930 1년)."""
+    ref = {b[0]: b for b in _ref("005930")}
+    w = client.get("/api/stocks/kr/005930", params={"interval": "w"}).json()["stock"]["chart"]
+    last, before = w["bars"][-1], w["bars"][-2]
+    assert last[0] == "2026-11-30" and last[4] == 59500
+    assert before[0] == "2026-11-23" and before[4] == 57000
+    week = [ref[d] for d in ("2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04")]
+    assert last == ["2026-11-30", week[0][1], max(b[2] for b in week), min(b[3] for b in week), week[-1][4],
+                    sum(b[5] for b in week)]
+    assert w["bars"][w["from"]][0] >= "2025-12-04" and w["bars"][w["from"] - 1][0] < "2025-12-04"
+
+    m = client.get("/api/stocks/kr/005930", params={"interval": "m"}).json()["stock"]["chart"]
+    dec, nov = m["bars"][-1], m["bars"][-2]
+    assert dec[0] == "2026-12-01" and dec[4] == 59500
+    assert nov[0] == "2026-11-02" and nov[4] == 57500
+    month = [b for d, b in ref.items() if d.startswith("2026-11")]
+    assert nov == ["2026-11-02", month[0][1], max(b[2] for b in month), min(b[3] for b in month), month[-1][4],
+                   sum(b[5] for b in month)]
+    # 기간·52주 통계는 봉 단위와 무관 (일봉)
+    d = client.get("/api/stocks/kr/005930").json()["stock"]
+    mm = client.get("/api/stocks/kr/005930", params={"interval": "m"}).json()["stock"]
+    for k in ("first", "last", "high", "low", "change", "change_pct"):
+        assert d["chart"][k] == mm["chart"][k]
+    assert d["w52"] == mm["w52"] and d["days"] == mm["days"]
+
+
+def test_group_rules():
+    daily = [("2026-01-30", 10, 12, 9, 11, 100), ("2026-02-02", 11, 15, 10, 14, None),
+             ("2026-02-03", 14, 14, 7, 8, 50), ("2026-02-09", 8, 9, 8, 9, None)]
+    assert chart.group(daily, "w") == [("2026-01-30", 10, 12, 9, 11, 100), ("2026-02-02", 11, 15, 7, 8, 50),
+                                       ("2026-02-09", 8, 9, 8, 9, None)]
+    assert chart.group(daily, "m") == [("2026-01-30", 10, 12, 9, 11, 100), ("2026-02-02", 11, 15, 7, 9, 50)]
+    assert chart.group(daily, "d") == daily
+    # ISO 주: 2025-12-29(월)~2026-01-02(금)는 한 주
+    assert len(chart.group([("2025-12-31", 1, 1, 1, 1, 1), ("2026-01-02", 1, 1, 1, 1, 1)], "w")) == 1
 
 
 def test_range_change_keeps_head(client):
     heads = []
-    for rng in ("1m", "3m", "1y", "5y"):
+    for rng in ("1m", "3m", "6m", "1y", "3y", "5y"):
         s = client.get("/api/stocks/kr/005930", params={"range": rng}).json()["stock"]
-        heads.append((s["last"], s["prev"], s["change"], s["change_pct"]))
+        heads.append((s["last"], s["prev"], s["change"], s["change_pct"], s["w52"], s["days"]))
     assert len(set(json.dumps(h) for h in heads)) == 1
 
 
@@ -189,21 +300,27 @@ def test_range_change_keeps_head(client):
     ("2026-03-31", 1, "2026-02-28"),  # 말일 보정
     ("2024-02-29", 12, "2023-02-28"),
     ("2026-01-15", 3, "2025-10-15"),
+    ("2026-12-04", 6, "2026-06-04"),
+    ("2026-12-04", 36, "2023-12-04"),
     ("2026-12-04", 60, "2021-12-04"),
 ])
 def test_range_start(last, months, start):
-    assert stocks.range_start(last, months) == start
+    assert chart.range_start(last, months) == start
 
 
-def test_single_bar_head_and_chart():
-    listed = {"market": "kr", "exchange": "KOSPI", "code": "000001", "name": "가"}
-    bars = [("2026-12-04", 1000)]
-    h = stocks.head(listed, bars)
-    assert h["prev"] is None and h["change"] is None and h["change_pct"] is None
-    ch = stocks.chart("kr", bars, "1y")
-    assert ch["points"] == [["2026-12-04", 1000]]
-    assert ch["high"] == ch["low"] == ch["first"] == ch["last"]
+KR_INST = prices.Instrument("kr", "000001", "000001", "kr", 0)
+
+
+def test_single_bar_view():
+    v = chart.view(KR_INST, [("2026-12-04", 1000, 1000, 1000, 1000, 0)], "1y", "m")
+    assert v["prev"] is None and v["change"] is None and v["change_pct"] is None
+    ch = v["chart"]
+    assert ch["bars"] == [["2026-12-04", 1000, 1000, 1000, 1000, 0]] and ch["from"] == 0
+    assert ch["high"] == ch["low"] == {"date": "2026-12-04", "price": 1000}
+    assert ch["first"] == ch["last"]
     assert (ch["change"], ch["change_pct"]) == (0, 0.0)
+    assert v["days"] == [{"date": "2026-12-04", "open": 1000, "high": 1000, "low": 1000, "close": 1000,
+                          "volume": 0, "change": None, "change_pct": None}]
 
 
 # ---- 관계 줄 (S7b, D75) -------------------------------------------------------
@@ -254,11 +371,40 @@ def test_relation_error_is_null(client, monkeypatch):
     assert res.json()["stock"]["last"]["close"] == 40.5
 
 
-# ---- 표시용 시세 캐시 (D71·D76) -----------------------------------------------
+def test_experience_for_defaults(client):
+    """화면 기본값용 경험: 에이전트 없으면 입문, 있으면 최신 버전 profile."""
+    assert client.get("/api/stocks/kr/005930").json()["stock"]["experience"] == "beginner"
+    client.post("/api/onboarding", json=US_EXPERT)
+    assert client.get("/api/stocks/kr/005930").json()["stock"]["experience"] == "expert"
+
+
+def test_shares_failure_hides_market_cap_only(client):
+    class Broken(listing.FakeListing):
+        def shares_of(self, market, code):
+            raise RuntimeError("broken")
+
+    _override(Broken())
+    try:
+        stock = client.get("/api/stocks/kr/005930").json()["stock"]
+        assert stock["shares"] is None and stock["market_cap"] is None
+        assert stock["last"]["close"] == 59500
+    finally:
+        app.dependency_overrides.pop(listing.listing_source, None)
+
+
+# ---- 표시용 시세 캐시 (D71·D76·D79·D80) ---------------------------------------
 
 # 2026-12-08 05:00 UTC = 14:00 KST(장 마감 전) = 00:00 ET
 NOW = datetime(2026, 12, 8, 5, 0, tzinfo=timezone.utc)
-RAW = [("2026-12-04", 59499.6), ("2026-12-07", 60000.4), ("2026-12-08", 61000.0)]
+RAW = [("2026-12-04", 59000.2, 60000.4, 58500.0, 59499.6, 1000.0),
+       ("2026-12-07", 59500.0, 60500.0, 59000.0, 60000.4, 2000.0),
+       ("2026-12-08", 60000.0, 61000.0, 60000.0, 61000.0, 3000.0)]
+SAMSUNG = prices.Instrument("kr", "005930", "005930", "kr", 0)
+AAPL = prices.Instrument("us", "AAPL", "AAPL", "us", 2)
+
+
+def _raw(*closes):
+    return [(f"2026-12-0{4 + i}", c, c, c, c, 10.0) for i, c in enumerate(closes)]
 
 
 class Clock:
@@ -276,38 +422,83 @@ def _files(root):
 def test_quotes_cache_round_and_drop_intraday(tmp_path):
     calls = []
 
-    def fetch(code, start, end):
-        calls.append((code, start, end))
+    def fetch(symbol, start, end):
+        calls.append((symbol, start, end))
         return RAW
 
     q = FdrQuotes(tmp_path / "quotes", fetch=fetch, now=Clock(NOW))
-    bars = q.daily("kr", "005930")
-    assert bars == [("2026-12-04", 59500), ("2026-12-07", 60000)]  # 정수 반올림, 장중 오늘 봉 버림
-    assert calls == [("005930", "2021-11-24", "2026-12-08")]  # 오늘 − 5년 − 14일 ~ 오늘
-    assert _files(tmp_path / "quotes") == [tmp_path / "quotes" / "fdr" / "kr" / "005930.json"]
-    assert q.daily("kr", "005930") == [("2026-12-04", 59500), ("2026-12-07", 60000)]
+    bars = q.daily(SAMSUNG)
+    expected = [("2026-12-04", 59000, 60000, 58500, 59500, 1000), ("2026-12-07", 59500, 60500, 59000, 60000, 2000)]
+    assert bars == expected  # 정수 반올림, 장중 오늘 봉 버림
+    assert calls == [("005930", "2021-05-22", "2026-12-08")]  # 오늘 − 5년 − 200일 ~ 오늘 (D79)
+    path = tmp_path / "quotes" / "fdr" / "kr" / "005930.json"
+    assert _files(tmp_path / "quotes") == [path]
+    data = json.loads(path.read_text())
+    assert data["format"] == 2 and data["bars"] == [list(b) for b in expected]
+    assert q.daily(SAMSUNG) == expected
     assert len(calls) == 1  # 신선하면 다시 안 부름
+
+
+def test_quotes_old_format_file_is_refetched(tmp_path):
+    """S7a 종가만 파일(format 없음)은 없는 것과 같다: 다시 받아 덮어씀 (D79). 미리 지우지 않는다."""
+    path = tmp_path / "fdr" / "kr" / "005930.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"source": "fdr", "market": "kr", "code": "005930",
+                                "fetched_at": "2026-12-08T04:00:00Z", "bars": [["2026-12-04", 59500]]}))
+    calls = []
+
+    def fetch(symbol, start, end):
+        calls.append(symbol)
+        return RAW[:1]
+
+    q = FdrQuotes(tmp_path, fetch=fetch, now=Clock(NOW))
+    assert q.daily(SAMSUNG) == [("2026-12-04", 59000, 60000, 58500, 59500, 1000)]
+    assert calls == ["005930"]
+    assert json.loads(path.read_text())["format"] == 2
+
+
+def test_quotes_old_format_and_fetch_failure_is_price_error(tmp_path):
+    path = tmp_path / "fdr" / "kr" / "005930.json"
+    path.parent.mkdir(parents=True)
+    old = json.dumps({"source": "fdr", "fetched_at": "2026-12-08T04:00:00Z", "bars": [["2026-12-04", 59500]]})
+    path.write_text(old)
+    q = FdrQuotes(tmp_path, fetch=lambda *a: (_ for _ in ()).throw(OSError("offline")), now=Clock(NOW))
+    with pytest.raises(PriceError):
+        q.daily(SAMSUNG)
+    assert path.read_text() == old  # 지우지 않음
 
 
 def test_quotes_stale_refetch_overwrites(tmp_path):
     clock = Clock(NOW)
     n = {"v": 0}
 
-    def fetch(code, start, end):
+    def fetch(symbol, start, end):
         n["v"] += 1
-        return [("2026-12-04", 100 + n["v"])]
+        return _raw(100 + n["v"])
 
     q = FdrQuotes(tmp_path, fetch=fetch, now=clock)
-    assert q.daily("kr", "005930") == [("2026-12-04", 101)]
+    assert q.daily(SAMSUNG)[0][4] == 101
     clock.now = datetime(2026, 12, 8, 7, 30, tzinfo=timezone.utc)  # 16:30 KST: 마감 기준 지남
-    assert q.daily("kr", "005930") == [("2026-12-04", 102)]
-    assert json.loads((tmp_path / "fdr" / "kr" / "005930.json").read_text())["bars"] == [["2026-12-04", 102]]
+    assert q.daily(SAMSUNG)[0][4] == 102
+    assert json.loads((tmp_path / "fdr" / "kr" / "005930.json").read_text())["bars"][0][4] == 102
 
 
 def test_quotes_us_round_half_up(tmp_path):
-    q = FdrQuotes(tmp_path, fetch=lambda c, s, e: [("2026-12-04", 1.005), ("2026-12-07", 2.344)],
+    q = FdrQuotes(tmp_path, fetch=lambda c, s, e: [("2026-12-04", 1.005, 1.005, 1.005, 1.005, 10.4),
+                                                  ("2026-12-07", 2.344, 2.344, 2.344, 2.344, 10.5)],
                   now=Clock(NOW))
-    assert q.daily("us", "AAPL") == [("2026-12-04", 1.01), ("2026-12-07", 2.34)]
+    assert q.daily(AAPL) == [("2026-12-04", 1.01, 1.01, 1.01, 1.01, 10), ("2026-12-07", 2.34, 2.34, 2.34, 2.34, 11)]
+
+
+def test_candles_fix_ohl_and_volume():
+    nan = float("nan")
+    rows = prices.candles([("d1", 0.0, None, -1.0, 100.0, 5.0), ("d2", 105.0, 101.0, 99.0, 100.0, nan),
+                           ("d3", nan, 120.0, 90.0, 110.0, 7.0)], 0)
+    # 시·고·저 없음·0 이하 → 종가, 고 = max, 저 = min. 하루 NaN 거래량 → None
+    assert rows == [("d1", 100, 100, 100, 100, 5), ("d2", 105, 105, 99, 100, None), ("d3", 110, 120, 90, 110, 7)]
+    # 거래량 열이 없거나 전부 0 → 전부 None
+    assert [r[5] for r in prices.candles([("d1", 1, 1, 1, 1, 0.0), ("d2", 1, 1, 1, 1, 0.0)], 2)] == [None, None]
+    assert [r[5] for r in prices.candles([("d1", 1, 1, 1, 1, None)], 2)] == [None]
 
 
 def test_quotes_failure_returns_stale_then_waits(tmp_path):
@@ -315,33 +506,33 @@ def test_quotes_failure_returns_stale_then_waits(tmp_path):
     calls = []
     ok = {"v": True}
 
-    def fetch(code, start, end):
-        calls.append(code)
+    def fetch(symbol, start, end):
+        calls.append(symbol)
         if not ok["v"]:
             raise OSError("offline")
-        return [("2026-12-04", 100)]
+        return _raw(100)
 
     q = FdrQuotes(tmp_path, fetch=fetch, now=clock)
-    q.daily("kr", "005930")
+    first = q.daily(SAMSUNG)
     ok["v"] = False
     clock.now = datetime(2026, 12, 9, 8, 0, tzinfo=timezone.utc)  # 다음 날 마감 뒤 → 낡음
-    assert q.daily("kr", "005930") == [("2026-12-04", 100)]  # 실패 → 낡은 파일 그대로
-    assert q.daily("kr", "005930") == [("2026-12-04", 100)]
+    assert q.daily(SAMSUNG) == first  # 실패 → 낡은 파일 그대로
+    assert q.daily(SAMSUNG) == first
     assert len(calls) == 2  # 실패 후 60초는 다시 안 부름
 
 
 def test_quotes_failure_without_file_is_price_error(tmp_path):
     calls = []
 
-    def fetch(code, start, end):
-        calls.append(code)
+    def fetch(symbol, start, end):
+        calls.append(symbol)
         raise OSError("offline")
 
     q = FdrQuotes(tmp_path, fetch=fetch, now=Clock(NOW))
     with pytest.raises(PriceError):
-        q.daily("us", "AAPL")
+        q.daily(AAPL)
     with pytest.raises(PriceError):
-        q.daily("us", "AAPL")
+        q.daily(AAPL)
     assert calls == ["AAPL"]
     assert _files(tmp_path) == []
 
@@ -349,14 +540,14 @@ def test_quotes_failure_without_file_is_price_error(tmp_path):
 def test_quotes_timeout_is_price_error(tmp_path):
     release = threading.Event()
 
-    def slow(code, start, end):
+    def slow(symbol, start, end):
         release.wait(2)
-        return [("2026-12-04", 1.0)]
+        return _raw(1.0)
 
     q = FdrQuotes(tmp_path, fetch=slow, now=Clock(NOW), timeout_s=0.05)
     t0 = time.monotonic()
     with pytest.raises(PriceError):
-        q.daily("us", "AAPL")
+        q.daily(AAPL)
     assert time.monotonic() - t0 < 1
     release.set()
 
@@ -364,13 +555,13 @@ def test_quotes_timeout_is_price_error(tmp_path):
 def test_quotes_same_code_fetched_once_under_concurrency(tmp_path):
     calls = []
 
-    def fetch(code, start, end):
-        calls.append(code)
+    def fetch(symbol, start, end):
+        calls.append(symbol)
         time.sleep(0.05)
-        return [("2026-12-04", 100)]
+        return _raw(100)
 
     q = FdrQuotes(tmp_path, fetch=fetch, now=Clock(NOW))
-    threads = [threading.Thread(target=q.daily, args=("kr", "005930")) for _ in range(5)]
+    threads = [threading.Thread(target=q.daily, args=(SAMSUNG,)) for _ in range(5)]
     for t in threads:
         t.start()
     for t in threads:
@@ -379,12 +570,15 @@ def test_quotes_same_code_fetched_once_under_concurrency(tmp_path):
 
 
 def test_fake_quotes_shape():
-    bars = FakeQuotes().daily("kr", "005930")
+    bars = FakeQuotes().daily(SAMSUNG)
     assert len(bars) == 1320
-    assert bars[-1] == ("2026-12-04", 59500)
-    assert all(datetime.fromisoformat(d).weekday() < 5 for d, _ in bars)
+    assert bars[-1] == ("2026-12-04", 59000, 60000, 58500, 59500, 5000000)
+    assert bars == _ref("005930")
+    assert bars[0][1] == bars[0][4]  # 첫날 시가 = 자기 종가
+    assert all(datetime.fromisoformat(b[0]).weekday() < 5 for b in bars)
+    assert all(b[3] <= min(b[1], b[4]) and b[2] >= max(b[1], b[4]) for b in bars)
     with pytest.raises(PriceError):
-        FakeQuotes().daily("us", "APLE")
+        FakeQuotes().daily(prices.Instrument("us", "APLE", "APLE", "us", 2))
 
 
 # ---- 목록 캐시 (D67·D68) ------------------------------------------------------
@@ -458,6 +652,91 @@ def test_listing_normalize_rows():
         ("AAPL", "NASDAQ", "Apple Inc."), ("BRK-B", "NYSE", "Berkshire"), ("BF-B", "NYSE", "Brown")]
 
 
+def test_listing_shares_column_format2(tmp_path):
+    rows = listing.kr_rows([{"Code": "005930", "Name": "삼성전자", "Market": "KOSPI", "Stocks": 5969782550},
+                            {"Code": "000001", "Name": "영", "Market": "KOSPI", "Stocks": 0},
+                            {"Code": "000002", "Name": "없음", "Market": "KOSDAQ"}])
+    src = FdrListing(tmp_path, fetch=lambda m: rows + _kr(2000)[3:], now=Clock(NOW))
+    src.refresh_if_stale("kr").join(5)
+    data = json.loads((tmp_path / "fdr" / "kr.json").read_text())
+    assert data["format"] == 2
+    assert data["rows"][:3] == [["005930", "삼성전자", "KOSPI", 5969782550], ["000001", "영", "KOSPI", None],
+                                ["000002", "없음", "KOSDAQ", None]]
+    assert src.shares_of("kr", "005930") == 5969782550
+    assert src.shares_of("kr", "000001") is None and src.shares_of("kr", "999999") is None
+    assert src.shares_of("us", "AAPL") is None
+    assert set(src.rows("kr")[0]) == {"market", "exchange", "code", "name"}  # Listed 4키 그대로
+
+
+def test_listing_old_format_rows_used_and_refreshed(tmp_path):
+    """옛 목록 파일(칸 3개, format 없음): 행은 그대로 쓰고 상장주식수는 None, 배경 갱신 시작 (D84)."""
+    path = tmp_path / "fdr" / "kr.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"source": "fdr", "market": "kr", "fetched_at": "2026-12-08T04:00:00Z",
+                                "rows": [["005930", "삼성전자", "KOSPI"]]}, ensure_ascii=False))
+    gate = threading.Event()
+
+    def fetch(market):
+        gate.wait(5)
+        return [{**r, "shares": 7} for r in _kr(2000)]
+
+    src = FdrListing(tmp_path, fetch=fetch, now=Clock(NOW))  # 같은 KST 날이지만 형식이 낡음
+    assert [r["code"] for r in src.rows("kr")] == ["005930"]
+    assert src.shares_of("kr", "005930") is None
+    gate.set()
+    for t in threading.enumerate():
+        if t.name == "listing-kr":
+            t.join(5)
+    assert len(src.rows("kr")) == 2000 and src.shares_of("kr", "000001") == 7
+
+
+def test_search_ignores_shares():
+    """상장주식수를 어떻게 뒤섞어도 검색 결과가 완전히 같다 (D84). 검색 행 키는 4개 정확히."""
+    base = [{"market": "kr", "exchange": "KOSPI", "code": f"0{i:05d}", "name": f"가나{'다' * (i % 3)}"}
+            for i in range(40)]
+
+    class Src:
+        name = "t"
+
+        def __init__(self, shares):
+            self.shares = shares
+
+        def rows(self, market):
+            return base if market == "kr" else []
+
+        def shares_of(self, market, code):
+            return self.shares(code)
+
+    results = [listing.search(Src(f), q) for f in (lambda c: int(c), lambda c: -int(c), lambda c: 0,
+                                                    lambda c: None) for q in ("가나", "00")]
+    assert all(r == results[0] or r == results[1] for r in results)
+    for q_idx in range(2):
+        variants = results[q_idx::2]
+        assert all(v == variants[0] for v in variants)
+    assert all(set(r) == {"market", "exchange", "code", "name"} for r in results[0])
+
+
+def _calls(tree):
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            f = node.func
+            name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
+            owner = f.value.id if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) else ""
+            yield name, owner, node
+
+
+def test_shares_only_in_listing_and_stocks_and_never_sorted():
+    """상장주식수는 listing·stocks에만. backtest의 `shares`는 모의매매 보유 수량(다른 뜻)이라 판단 코드는 빼고 본다:
+    판단 코드는 표시 모듈을 아예 import하지 못한다(아래 경계 테스트)."""
+    users = sorted(p.name for p in PY_FILES if p not in DECISION_FILES and "shares" in p.read_text("utf-8"))
+    assert users == ["listing.py", "stocks.py"]
+    for name in users:
+        tree = ast.parse((APP_DIR / name).read_text("utf-8"))
+        for fn, owner, node in _calls(tree):
+            if fn in ("sort", "sorted", "min", "max") or owner == "heapq":
+                assert "shares" not in ast.unparse(node), (name, ast.unparse(node))
+
+
 def test_real_mode_startup_refreshes_in_background(tmp_path, monkeypatch):
     """가짜 모드가 아닐 때 앱 시작이 깨지지 않고, 목록 갱신은 배경에서만 (네트워크 대신 가짜 fetch)."""
     monkeypatch.delenv("AUTOTRADE_PRICES", raising=False)
@@ -491,6 +770,15 @@ def _imports(path):
 PY_FILES = sorted(APP_DIR.rglob("*.py"))
 DECISION_FILES = [APP_DIR / f for f in ("backtest.py", "runs.py", "proposer.py", "proposals.py", "versions.py")]
 DECISION_FILES += sorted((APP_DIR / "guardrails").glob("*.py"))
+DISPLAY = {"listing", "stocks", "chart", "market"}  # 표시 모듈 (D90)
+DISPLAY_WORDS = ("QuoteSource", "FdrQuotes", "FakeQuotes", "quote_source", "Instrument", "Candle")
+
+
+def _uses_display(path):
+    names = _imports(path)
+    mods = {n.split(".")[-1] for n in names} | {n.split(".")[-2] for n in names if n.count(".") >= 1}
+    text = path.read_text("utf-8")
+    return bool(mods & DISPLAY) or any(w in text for w in DISPLAY_WORDS)
 
 
 def test_fdr_only_in_prices_and_listing():
@@ -501,12 +789,41 @@ def test_fdr_only_in_prices_and_listing():
 def test_decision_code_does_not_see_display_quotes():
     for path in DECISION_FILES:
         names = _imports(path)
-        assert not [n for n in names if re.search(r"\b(listing|stocks)\b", n)], path.name
+        assert not [n for n in names if re.search(r"\b(listing|stocks|chart|market)\b", n)], path.name
         text = path.read_text("utf-8")
-        assert not [w for w in ("QuoteSource", "FdrQuotes", "quote_source") if w in text], path.name
+        assert not [w for w in DISPLAY_WORDS if w in text], path.name
 
 
-def test_stocks_and_listing_do_not_write_db():
+def test_display_code_is_classified():
+    """새 모듈 자동 포함 (D90): 표시 글자·모듈을 쓰는 app 파일은 DISPLAY ∪ {prices, routes} 안이어야 한다."""
+    allowed = DISPLAY | {"prices", "routes", "main"}  # main = 앱 시작(lifespan)의 목록 배경 갱신 (D68)
+    users = {p.stem for p in PY_FILES if p.parent == APP_DIR and _uses_display(p)}
+    assert users <= allowed, users - allowed
+    assert not [p for p in PY_FILES if p.parent != APP_DIR and _uses_display(p)]
+
+
+def test_instrument_built_only_by_display_entry():
+    users = sorted(p.stem for p in PY_FILES if re.search(r"\bInstrument\(", p.read_text("utf-8")))
+    assert set(users) <= {"stocks", "market", "prices"}
+
+
+def test_display_modules_do_not_write_db():
     pat = re.compile(r"\b(INSERT|UPDATE|DELETE)\b")
-    for name in ("stocks.py", "listing.py"):
-        assert not pat.search((APP_DIR / name).read_text("utf-8")), name
+    for name in DISPLAY:
+        path = APP_DIR / f"{name}.py"
+        if path.exists():
+            assert not pat.search(path.read_text("utf-8")), name
+
+
+def _snapshot(root):
+    return {str(p.relative_to(root)): p.read_bytes() for p in _files(root)}
+
+
+def test_backtest_cache_untouched_by_stock_screen(client, tmp_path):
+    """표시용 시세는 data/prices(백테스트 캐시)에 닿지 않는다 (D27·D72)."""
+    before = _snapshot(prices.DEFAULT_CACHE_DIR)
+    for path in ("/api/stocks/kr/005930", "/api/stocks/us/AAPL?range=3y&interval=w", "/api/stocks/kr/000660"):
+        assert client.get(path).status_code == 200
+    q = FdrQuotes(tmp_path / "quotes", fetch=lambda *a: RAW, now=Clock(NOW))
+    q.daily(SAMSUNG)
+    assert _snapshot(prices.DEFAULT_CACHE_DIR) == before

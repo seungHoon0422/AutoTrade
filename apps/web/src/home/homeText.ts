@@ -27,6 +27,8 @@ export const TEXT = {
 
   risk: "성향",
   market: "시장",
+  /** 맨 위 시장 줄: 화면 읽기 끝말 (S9b) */
+  marketLink: "시장 보기",
   autoOn: "자동 적용이 켜져 있어요.",
   autoOff: "자동 적용은 꺼져 있어요.",
 } as const;

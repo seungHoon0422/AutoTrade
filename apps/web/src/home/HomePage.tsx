@@ -10,6 +10,7 @@ import { KEY_VALUES, MARKET_LABEL, RISK_LABEL } from "../onboarding/onboardingTe
 import { RUN_NOW_PATH, TEXT as SIM_TEXT } from "../simulation/simText";
 import StockSearch from "../stocks/StockSearch";
 import { changeLine, proposalLine, TEXT } from "./homeText";
+import MarketLine, { useMarketLine } from "./MarketLine";
 import "../components/Button.css";
 import "../agent/agent.css"; // .agent-col, .agent-status, .agent-muted, .agent-start, .agent-big
 import "../simulation/simulation.css"; // .sim-pnl, .sim-up, .sim-down, .sim-sr, .sim-nowrap
@@ -31,6 +32,7 @@ export default function HomePage() {
   const [retrying, setRetrying] = useState(false);
   const [home, setHome] = useState<Home | null>(null);
   const alive = useRef(true);
+  const market = useMarketLine(); // /api/home과 따로 (D87)
 
   const load = useCallback(async () => {
     try {
@@ -115,6 +117,7 @@ export default function HomePage() {
   return (
     <div className="agent-col">
       <Page title={TEXT.pageTitle} headingHidden focusKey={focusKey}>
+        <MarketLine state={market} />
         {body}
       </Page>
     </div>

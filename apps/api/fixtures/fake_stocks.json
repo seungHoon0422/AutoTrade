@@ -1,17 +1,26 @@
 {
-  "_note": "가짜 종목 목록과 표시용 시세 (D74). 실제 값 아님. 종가 i = base + step * |((i + phase) mod 40) - 20|, end에서 거꾸로 평일 1,320개",
+  "_note": "가짜 종목 목록과 표시용 시세 (D74·D88). 실제 값 아님. 종가 i = base + step * |((i + phase) mod 40) - 20|, 시가 = 전날 종가(첫날 자기 종가), 고가·저가 = max·min(시, 종) ± step, 거래량 = volume * (1 + ((i + phase) mod 5)), end에서 거꾸로 평일 1,320개. shares = 상장주식수(국내만, 247540 없음)",
   "end": "2026-12-04",
   "stocks": [
-    {"market": "kr", "exchange": "KOSPI",  "code": "005930", "name": "삼성전자",       "quote": {"base": 50000, "step": 500, "phase": 0}},
-    {"market": "kr", "exchange": "KOSPI",  "code": "005935", "name": "삼성전자우",     "quote": {"base": 40000, "step": 400, "phase": 5}},
-    {"market": "kr", "exchange": "KOSPI",  "code": "000660", "name": "SK하이닉스",     "quote": {"base": 90000, "step": 900, "phase": 10}},
-    {"market": "kr", "exchange": "KOSPI",  "code": "035720", "name": "카카오",         "quote": {"base": 30000, "step": 300, "phase": 15}},
-    {"market": "kr", "exchange": "KOSDAQ", "code": "247540", "name": "에코프로비엠",   "quote": {"base": 80000, "step": 800, "phase": 25}},
-    {"market": "us", "exchange": "NASDAQ", "code": "AAPL",  "name": "Apple Inc.",              "quote": {"base": 150, "step": 1.25, "phase": 12}},
-    {"market": "us", "exchange": "NASDAQ", "code": "NVDA",  "name": "NVIDIA Corporation",      "quote": {"base": 40,  "step": 0.5,  "phase": 20}},
-    {"market": "us", "exchange": "NASDAQ", "code": "MSFT",  "name": "Microsoft Corporation",   "quote": {"base": 300, "step": 2.5,  "phase": 35}},
-    {"market": "us", "exchange": "NYSE",   "code": "BRK-B", "name": "Berkshire Hathaway Inc.", "quote": {"base": 350, "step": 3,    "phase": 12}},
-    {"market": "us", "exchange": "NYSE",   "code": "IBM",   "name": "International Business Machines", "quote": {"base": 140, "step": 1, "phase": 8}},
+    {"market": "kr", "exchange": "KOSPI",  "code": "005930", "name": "삼성전자",       "quote": {"base": 50000, "step": 500, "phase": 0, "volume": 1000000}, "shares": 5000000000},
+    {"market": "kr", "exchange": "KOSPI",  "code": "005935", "name": "삼성전자우",     "quote": {"base": 40000, "step": 400, "phase": 5, "volume": 1000000}, "shares": 800000000},
+    {"market": "kr", "exchange": "KOSPI",  "code": "000660", "name": "SK하이닉스",     "quote": {"base": 90000, "step": 900, "phase": 10, "volume": 1000000}, "shares": 700000000},
+    {"market": "kr", "exchange": "KOSPI",  "code": "035720", "name": "카카오",         "quote": {"base": 30000, "step": 300, "phase": 15, "volume": 1000000}, "shares": 400000000},
+    {"market": "kr", "exchange": "KOSDAQ", "code": "247540", "name": "에코프로비엠",   "quote": {"base": 80000, "step": 800, "phase": 25, "volume": 1000000}},
+    {"market": "us", "exchange": "NASDAQ", "code": "AAPL",  "name": "Apple Inc.",              "quote": {"base": 150, "step": 1.25, "phase": 12, "volume": 10000000}},
+    {"market": "us", "exchange": "NASDAQ", "code": "NVDA",  "name": "NVIDIA Corporation",      "quote": {"base": 40,  "step": 0.5,  "phase": 20, "volume": 10000000}},
+    {"market": "us", "exchange": "NASDAQ", "code": "MSFT",  "name": "Microsoft Corporation",   "quote": {"base": 300, "step": 2.5,  "phase": 35, "volume": 10000000}},
+    {"market": "us", "exchange": "NYSE",   "code": "BRK-B", "name": "Berkshire Hathaway Inc.", "quote": {"base": 350, "step": 3,    "phase": 12, "volume": 10000000}},
+    {"market": "us", "exchange": "NYSE",   "code": "IBM",   "name": "International Business Machines", "quote": {"base": 140, "step": 1, "phase": 8, "volume": 10000000}},
     {"market": "us", "exchange": "NYSE",   "code": "APLE",  "name": "Apple Hospitality REIT Inc"}
+  ],
+  "_indices_note": "지수 5개·원/달러 (S9b, D88). 같은 공식, 자릿수 2. 미국 지수는 end를 하루 앞당겨 칸마다 날짜가 다름. DJI는 quote 없음(실패 칸), USDKRW는 volume 없음(거래량 null)",
+  "indices": [
+    {"code": "KS11",   "quote": {"base": 2400,  "step": 12.5, "phase": 3,  "volume": 300000000}},
+    {"code": "KQ11",   "quote": {"base": 700,   "step": 3.5,  "phase": 9,  "volume": 900000000}},
+    {"code": "US500",  "quote": {"base": 5000,  "step": 25,   "phase": 25, "volume": 3000000000}, "end": "2026-12-03"},
+    {"code": "IXIC",   "quote": {"base": 16000, "step": 80,   "phase": 22, "volume": 5000000000}, "end": "2026-12-03"},
+    {"code": "DJI",    "end": "2026-12-03"},
+    {"code": "USDKRW", "quote": {"base": 1300,  "step": 2.5,  "phase": 6}}
   ]
 }

@@ -1,26 +1,24 @@
-"""종목 화면 조립 (S7a·S7b, D70·D73·D75·D76): 형식 → 목록 확인 → 표시용 시세 → 숫자 → 관계 줄. 읽기만.
+"""종목 화면 조립 (S7a·S7b·S9a, D70·D75·D76·D81·D84): 형식 → 목록 확인 → Instrument → 표시용 시세 → chart.py
+→ 시가총액 → 관계 줄. 읽기만.
 
 서버는 사실(값, 날짜, 순번)만 준다. 문구는 프론트. 표시용 시세는 판단에 들어가지 않는다 (D72).
 """
 from __future__ import annotations
 
-import calendar
 import json
 import logging
 import sqlite3
-from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
-from typing import Any, Callable, Literal
+from typing import Any, Callable
 
-from . import backtest, guardrails, runs
+from . import backtest, chart, guardrails, runs
 from .listing import CODE_RE, Listed, ListingSource, Market, find
-from .prices import Bar, QuoteSource
+from .prices import Instrument, QuoteSource
 
 log = logging.getLogger(__name__)
 
-Range = Literal["1m", "3m", "1y", "5y"]
-RANGE_MONTHS: dict[str, int] = {"1m": 1, "3m": 3, "1y": 12, "5y": 60}
 CURRENCY = {"kr": "KRW", "us": "USD"}
+DECIMALS = {"kr": 0, "us": 2}  # 국내 주식 0, 미국 주식 2 (D80)
+EXPERIENCE = ("beginner", "intermediate", "expert")
 
 
 class PricesUnavailable(Exception):
@@ -35,68 +33,33 @@ def basics(listed: Listed) -> dict[str, Any]:
     return {k: listed[k] for k in ("market", "exchange", "code", "name")}
 
 
-def _num(market: str, value: Decimal) -> int | float:
-    return int(value) if market == "kr" else float(value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
-
-
-def _diff(market: str, frm: int | float, to: int | float) -> tuple[int | float, float]:
-    """(to − from, 그 %, 소수 2자리). 저장된 값에서 계산 (D73)."""
-    a, b = Decimal(str(frm)), Decimal(str(to))
-    change = b - a
-    pct = (change / a * 100).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    return _num(market, change), float(pct)
-
-
-def _point(bar: Bar) -> dict[str, Any]:
-    return {"date": bar[0], "close": bar[1]}
-
-
-def head(listed: Listed, bars: list[Bar]) -> dict[str, Any]:
-    """머리: 마지막 봉, 직전 봉, 그 차이. 봉이 하나면 prev·change는 None."""
+def instrument(listed: Listed) -> Instrument:
+    """목록에서 확인한 종목만 외부 호출 대상이 된다 (D76·D90)."""
     market = listed["market"]
-    last = bars[-1]
-    prev = bars[-2] if len(bars) > 1 else None
-    change, pct = _diff(market, prev[1], last[1]) if prev else (None, None)
-    return {
-        **basics(listed),
-        "currency": CURRENCY[market],
-        "last": _point(last),
-        "prev": _point(prev) if prev else None,
-        "change": change,
-        "change_pct": pct,
-    }
+    return Instrument(folder=market, code=listed["code"], symbol=listed["code"], close_rule=market,
+                      decimals=DECIMALS[market])
 
 
-def range_start(last_day: str, months: int) -> str:
-    """마지막 봉 날짜에서 달력으로 months개월 전. 말일이 넘치면 그 달 말일 (D73)."""
-    d = date.fromisoformat(last_day)
-    total = d.year * 12 + (d.month - 1) - months
-    y, m = divmod(total, 12)
-    m += 1
-    return date(y, m, min(d.day, calendar.monthrange(y, m)[1])).isoformat()
+def market_cap(listing: ListingSource, market: Market, code: str, close: int | float) -> dict[str, Any]:
+    """국내만: 상장주식수, 시가총액 = 상장주식수 × 마지막 종가 (D81·D84). 못 받으면 둘 다 None (부가 정보)."""
+    shares = None
+    if market == "kr":
+        try:
+            shares = listing.shares_of(market, code)
+        except Exception:
+            log.exception("shares failed (%s/%s)", market, code)
+    return {"shares": shares, "market_cap": None if shares is None else int(shares * close)}
 
 
-def chart(market: str, bars: list[Bar], rng: str) -> dict[str, Any]:
-    """기간 시작 이상 봉 전부(줄이지 않음). 최고·최저는 종가 기준, 같으면 이른 날짜 (D73)."""
-    start = range_start(bars[-1][0], RANGE_MONTHS[rng])
-    points = [b for b in bars if b[0] >= start]
-    high = low = points[0]
-    for b in points[1:]:
-        if b[1] > high[1]:
-            high = b
-        if b[1] < low[1]:
-            low = b
-    change, pct = _diff(market, points[0][1], points[-1][1])
-    return {
-        "range": rng,
-        "points": [[d, p] for d, p in points],
-        "first": _point(points[0]),
-        "last": _point(points[-1]),
-        "high": _point(high),
-        "low": _point(low),
-        "change": change,
-        "change_pct": pct,
-    }
+def experience(conn: sqlite3.Connection, user_id: int) -> str:
+    """화면 기본값용 사용자 경험: 최신 하네스 버전의 profile(생성 때 스냅샷). 에이전트가 없으면 입문."""
+    row = conn.execute(
+        "SELECT meta FROM harness_versions WHERE user_id = ? ORDER BY version DESC LIMIT 1", (user_id,)
+    ).fetchone()
+    if row is None:
+        return "beginner"
+    value = json.loads(row["meta"]).get("profile", {}).get("experience")
+    return value if value in EXPERIENCE else "beginner"
 
 
 def relation(conn: sqlite3.Connection, user_id: int, market: str, code: str) -> dict[str, Any] | None:
@@ -142,6 +105,7 @@ def view(
     market: Market,
     code: str,
     rng: str,
+    interval: str = "d",
 ) -> dict[str, Any] | None:
     """종목 화면 하나. 형식이 틀리거나 목록에 없으면 None (D11). 순서: 형식 → 목록 → 그때만 시세 (D76).
     ListingUnavailable / PricesUnavailable."""
@@ -151,21 +115,27 @@ def view(
     if listed is None:
         return None
     try:
-        bars = quotes.daily(market, code)
+        daily = quotes.daily(instrument(listed))
     except Exception as e:  # PriceError 포함: 시세가 없으면 시세 실패 화면
         log.info("quotes unavailable %s/%s: %s", market, code, e)
         raise PricesUnavailable(listed) from None
-    if not bars:
+    if not daily:
         raise PricesUnavailable(listed)
-    stock = head(listed, bars)
-    stock["chart"] = chart(market, bars, rng)
+    numbers = chart.view(instrument(listed), daily, rng, interval)
+    stock: dict[str, Any] = {**basics(listed), "currency": CURRENCY[market], **numbers}
+    stock.update(market_cap(listing, market, code, numbers["last"]["close"]))
+    stock["relation"] = None
+    stock["experience"] = "beginner"
     try:  # 부가 정보: 실패해도 화면을 막지 않는다 (D56·D75)
         conn = conn_factory()
         try:
-            stock["relation"] = relation(conn, user_id, market, code)
+            try:
+                stock["relation"] = relation(conn, user_id, market, code)
+            except Exception:
+                log.exception("relation failed (%s/%s)", market, code)
+            stock["experience"] = experience(conn, user_id)
         finally:
             conn.close()
     except Exception:
-        log.exception("relation failed (%s/%s)", market, code)
-        stock["relation"] = None
+        log.exception("stock extras failed (%s/%s)", market, code)
     return stock

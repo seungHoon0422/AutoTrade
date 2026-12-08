@@ -1,7 +1,7 @@
 """API: POST /api/onboarding, GET /api/agent, GET /api/agent/harness, POST /api/runs, GET /api/runs/latest,
 GET /api/runs/{id}, GET /api/proposals/latest, POST /api/proposals/{id}/reject·/validate·/approve,
 PUT /api/settings/auto-apply, GET /api/agent/history, POST /api/agent/rollback,
-GET /api/stocks/search, GET /api/stocks/{market}/{code}, GET /api/home (D8·D11·D12·D13·D16~D19·D21·D32·D39·D42·D51·D53·D54·D55·D56·D62·D63·D69·D70·D41)."""
+GET /api/stocks/search, GET /api/stocks/{market}/{code}, GET /api/home, GET /api/market, GET /api/market/{code} (D8·D11·D12·D13·D16~D19·D21·D32·D39·D42·D51·D53·D54·D55·D56·D62·D63·D69·D70·D41)."""
 from __future__ import annotations
 
 import json
@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt
 
-from . import backtest, guardrails, harness_builder, listing, prices, proposals, runs, stocks, user_settings, versions
+from . import backtest, chart, guardrails, harness_builder, listing, market, prices, proposals, runs, stocks, user_settings, versions
 from .db import LOCAL_USER_ID, connect, utc_now
 
 router = APIRouter(prefix="/api")
@@ -384,15 +384,19 @@ def search_stocks(
 def get_stock(
     market: Literal["kr", "us"],
     code: str,
-    rng: Literal["1m", "3m", "1y", "5y"] = Query("1y", alias="range"),
+    rng: Literal["1m", "3m", "6m", "1y", "3y", "5y"] = Query("1y", alias="range"),
+    interval: Literal["d", "w", "m"] = Query("d"),
     user_id: int = Depends(current_user_id),
     source: listing.ListingSource = Depends(listing.listing_source),
     quotes: prices.QuoteSource = Depends(prices.quote_source),
 ) -> dict[str, Any] | JSONResponse:
     """종목 화면 하나 = 읽기 API 하나 (D19·D70). 형식 틀림·목록에 없음 → stock null (D11).
-    503 listing_unavailable / 503 prices_unavailable(+ stock 기본값: 이름을 띄울 수 있게)."""
+    503 listing_unavailable / 503 prices_unavailable(+ stock 기본값: 이름을 띄울 수 있게).
+    기간·봉 조합 밖(주봉 3m~, 월봉 1y~)은 422 (D82)."""
+    if not chart.allowed(rng, interval):
+        raise HTTPException(status_code=422, detail="range_interval")
     try:
-        stock = stocks.view(connect, user_id, source, quotes, market, code, rng)
+        stock = stocks.view(connect, user_id, source, quotes, market, code, rng, interval)
     except listing.ListingUnavailable:
         raise HTTPException(status_code=503, detail="listing_unavailable") from None
     except stocks.PricesUnavailable as e:
@@ -400,3 +404,30 @@ def get_stock(
             status_code=503, content={"detail": "prices_unavailable", "stock": stocks.basics(e.listed)}
         )
     return {"stock": stock}
+
+
+@router.get("/market")
+def get_market(quotes: prices.QuoteSource = Depends(prices.quote_source)) -> dict[str, Any]:
+    """시장 칸 6개 (D86·D87). 늘 200, 순서 고정. 칸마다 실패면 그 칸만 error."""
+    return {"items": market.items(quotes)}
+
+
+@router.get("/market/{code}", response_model=None)
+def get_market_index(
+    code: str,
+    rng: Literal["1m", "3m", "6m", "1y", "3y", "5y"] = Query("1y", alias="range"),
+    interval: Literal["d", "w", "m"] = Query("d"),
+    user_id: int = Depends(current_user_id),
+    quotes: prices.QuoteSource = Depends(prices.quote_source),
+) -> dict[str, Any] | JSONResponse:
+    """지수 화면 하나 (D86). 표에 없는 코드 → index null, 외부 호출 0 (D11·D76). 조합 밖 422 (D82).
+    503 prices_unavailable(+ index 기본값: 이름을 띄울 수 있게)."""
+    if not chart.allowed(rng, interval):
+        raise HTTPException(status_code=422, detail="range_interval")
+    try:
+        index = market.view(connect, user_id, quotes, code, rng, interval)
+    except market.PricesUnavailable as e:
+        return JSONResponse(
+            status_code=503, content={"detail": "prices_unavailable", "index": market.basics(e.entry)}
+        )
+    return {"index": index}

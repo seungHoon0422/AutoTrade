@@ -1,123 +1,110 @@
-import { useEffect, useMemo, useState } from "react";
-import type { ChartRange, Market, StockChart as Chart } from "../api";
+/** 툴바 → 범례 → 차트 (S9a.design 1절). 차트 그리기는 CandleChart(lazy, lightweight-charts). S7b 기간 표는 뺐다. */
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import type { ChartInterval, ChartRange, StockChart as Chart } from "../api";
 import ErrorLine from "../components/ErrorLine";
-import LineChart, { type LineTone } from "../components/LineChart";
-import { formatAbsPct, formatDate, formatPrice, formatSignedPct, formatSignedPrice } from "../format";
-import { rangeLabel, RANGES, TEXT } from "./stockText";
+import type { ChartLines } from "./CandleChart";
+import ChartLegend from "./ChartLegend";
+import ChartToolbar from "./ChartToolbar";
+import type { Money } from "./money";
+import { bollinger, MA_PERIODS, macd, rsi, sma } from "./indicators";
+import { rangeLabel, TEXT, type ChartType } from "./stockText";
+import type { Toggles } from "./toggles";
+
+const CandleChart = lazy(() => import("./CandleChart"));
 
 interface StockChartProps {
-  market: Market;
-  /** 지금 그리고 있는 기간의 값. 기간을 바꾸는 중엔 앞 값 그대로 */
+  money: Money;
+  decimals: number;
+  /** 지금 그리고 있는 값. 옵션을 바꾸는 중엔 앞 값 그대로 */
   chart: Chart;
-  /** 고른 기간(주소). 버튼은 바로 바뀐다 */
+  /** 고른 값(주소). 버튼은 바로 바뀐다 */
   range: ChartRange;
-  onRange: (range: ChartRange) => void;
-  /** 기간 바꾸다 실패: 줄·차트·표 대신 오류 한 줄 */
+  interval: ChartInterval;
+  type: ChartType;
+  show: Toggles;
+  onRange: (r: ChartRange) => void;
+  onInterval: (i: ChartInterval) => void;
+  onType: (t: ChartType) => void;
+  onToggle: (key: keyof Toggles) => void;
+  /** 옵션 바꾸다 실패: 범례·차트 대신 오류 한 줄 */
   error: "server" | "prices" | null;
   onRetry: () => void;
   retrying: boolean;
 }
 
-/** 기간 버튼 → 처음보다(올려 보기 땐 그 날짜와 종가) → 선 차트 → 처음·마지막·최고·최저 표 */
-export default function StockChart({ market, chart, range, onRange, error, onRetry, retrying }: StockChartProps) {
+export default function StockChart(p: StockChartProps) {
+  const { chart } = p;
   const [hover, setHover] = useState<number | null>(null);
-  const values = useMemo(() => chart.points.map((p) => p[1]), [chart]);
   useEffect(() => setHover(null), [chart]);
 
-  const label = rangeLabel(chart.range);
-  const tone: LineTone = chart.change > 0 ? "up" : chart.change < 0 ? "down" : "flat";
-  const firstDay = formatDate(chart.first.date, true);
+  const hasVolume = useMemo(() => chart.bars.some((b) => b[5] !== null), [chart]);
+  const lines: ChartLines = useMemo(() => {
+    const closes = chart.bars.map((b) => b[4]);
+    const css = getComputedStyle(document.documentElement); // 캔버스는 CSS 변수를 못 써서 토큰 값을 읽어 넘긴다
+    return {
+      ma: MA_PERIODS.map((n) => ({
+        key: `ma${n}` as const,
+        color: css.getPropertyValue(`--ind-ma${n}`).trim(),
+        values: sma(closes, n),
+      })),
+      bb: bollinger(closes),
+      rsi: rsi(closes),
+      macd: macd(closes),
+    };
+  }, [chart]);
 
-  let line;
-  if (hover !== null && chart.points[hover]) {
-    const [d, v] = chart.points[hover];
-    line = (
-      <span className="stock-change-visible" aria-hidden="true">
-        <span className="sim-nowrap stock-muted">{formatDate(d, true)}</span>
-        <span className="sim-nowrap stock-num">{formatPrice(v, market)}</span>
-      </span>
-    );
-  } else if (chart.change === 0) {
-    line = (
-      <span className="stock-muted" aria-hidden="true">
-        {TEXT.same(firstDay)}
-      </span>
-    );
-  } else {
-    line = (
-      <span className="stock-change-visible" aria-hidden="true">
-        <span className="sim-nowrap stock-muted">{TEXT.than(firstDay)}</span>
-        <span className={`sim-nowrap stock-num ${tone === "up" ? "sim-up" : "sim-down"}`}>
-          {formatSignedPrice(chart.change, market)} ({formatSignedPct(chart.change_pct)})
-        </span>
-      </span>
-    );
-  }
-
-  const rows: [string, { date: string; close: number }][] = [
-    [TEXT.rows.first, chart.first],
-    [TEXT.rows.last, chart.last],
-    [TEXT.rows.high, chart.high],
-    [TEXT.rows.low, chart.low],
-  ];
-
+  const tone = chart.change > 0 ? "up" : chart.change < 0 ? "down" : "flat";
   return (
     <section className="stock-chart">
-      <div className="stock-ranges" role="group" aria-label={TEXT.rangeGroup}>
-        {RANGES.map((r) => (
-          <button
-            key={r.value}
-            type="button"
-            className={r.value === range ? "stock-range is-on" : "stock-range"}
-            aria-pressed={r.value === range}
-            onClick={() => onRange(r.value)}
-          >
-            {r.label}
-          </button>
-        ))}
-      </div>
-      {error ? (
+      <ChartToolbar
+        range={p.range}
+        interval={p.interval}
+        type={p.type}
+        show={p.show}
+        hasVolume={hasVolume}
+        onRange={p.onRange}
+        onInterval={p.onInterval}
+        onType={p.onType}
+        onToggle={p.onToggle}
+      />
+      {p.error ? (
         <ErrorLine
           className="stock-chart-error"
-          message={error === "prices" ? TEXT.pricesError : TEXT.serverError}
+          message={p.error === "prices" ? TEXT.pricesError : TEXT.serverError}
           retryLabel={TEXT.retry}
-          onRetry={onRetry}
-          retrying={retrying}
+          onRetry={p.onRetry}
+          retrying={p.retrying}
         />
       ) : (
         <>
-          <p className="stock-change stock-range-line">
-            {line}
-            <span className="sim-sr">
-              {TEXT.srRange(
-                label,
-                formatPrice(Math.abs(chart.change), market),
-                formatAbsPct(chart.change_pct),
-                tone,
-              )}
-            </span>
-          </p>
+          <ChartLegend
+            money={p.money}
+            decimals={p.decimals}
+            chart={chart}
+            range={chart.range}
+            interval={chart.interval}
+            show={p.show}
+            hasVolume={hasVolume}
+            lines={lines}
+            hover={hover}
+          />
           <div className="stock-chart-box">
-            <LineChart
-              values={values}
-              tone={tone}
-              baseline={chart.first.close}
-              label={TEXT.chartLabel(label)}
-              onPoint={setHover}
-            />
+            <Suspense fallback={<div className="stock-candle stock-candle-wait" />}>
+              <CandleChart
+                bars={chart.bars}
+                from={chart.from}
+                decimals={p.decimals}
+                type={p.type}
+                tone={tone}
+                baseline={chart.first.close}
+                show={p.show}
+                hasVolume={hasVolume}
+                lines={lines}
+                onHover={setHover}
+                label={TEXT.chartLabel(rangeLabel(chart.range))}
+              />
+            </Suspense>
           </div>
-          <table className="stock-table">
-            <caption className="sim-sr">{TEXT.tableCaption(label)}</caption>
-            <tbody>
-              {rows.map(([name, p]) => (
-                <tr key={name}>
-                  <th scope="row">{name}</th>
-                  <td className="stock-table-date">{formatDate(p.date, true)}</td>
-                  <td className="stock-table-value">{formatPrice(p.close, market)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
         </>
       )}
     </section>

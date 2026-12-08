@@ -75,3 +75,35 @@ export function formatSignedPrice(value: number, market: Market): string {
   if (value === 0) return formatPrice(0, market);
   return `${value > 0 ? "+" : "−"}${formatPrice(Math.abs(value), market)}`;
 }
+
+/** 촘촘한 자리(범례·일별 표·축)의 숫자: 자릿수 고정, 천 단위 쉼표, 단위 없음. "59,500" / "161.25" / "−134"(U+2212) */
+export function formatNum(value: number, decimals: number): string {
+  const [int, frac] = Math.abs(value).toFixed(decimals).split(".");
+  const sign = value < 0 && Number(Math.abs(value).toFixed(decimals)) !== 0 ? "−" : "";
+  return `${sign}${withCommas(Number(int))}${frac ? `.${frac}` : ""}`;
+}
+
+/** 거래량·주식 수: 1만 미만 "9,876", 그 위는 만 단위 반올림 "300만" / "1억 2,345만" / "50억" */
+export function formatCount(value: number): string {
+  const v = Math.round(value);
+  if (Math.abs(v) < 10_000) return withCommas(v);
+  const n = Math.round(v / 10_000);
+  const eok = Math.floor(n / 10_000);
+  const man = n % 10_000;
+  const parts: string[] = [];
+  if (eok) parts.push(`${withCommas(eok)}억`);
+  if (man) parts.push(`${withCommas(man)}만`);
+  return parts.join(" ");
+}
+
+/** 시가총액: 억 아래 반올림, 조·억 원. "297조 5,000억 원" / "8,000억 원". 1억 미만은 formatWon */
+export function formatCap(value: number): string {
+  const n = Math.round(value / 100_000_000);
+  if (n === 0) return formatWon(value);
+  const jo = Math.floor(n / 10_000);
+  const eok = n % 10_000;
+  const parts: string[] = [];
+  if (jo) parts.push(`${withCommas(jo)}조`);
+  if (eok) parts.push(`${withCommas(eok)}억`);
+  return `${parts.join(" ")} 원`;
+}

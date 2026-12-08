@@ -11,6 +11,11 @@
   --bg-sub: #f6f7f9;
   --up: #e5383b; /* 상승: 숫자·차트 전용 */
   --down: #2b59c3; /* 하락: 숫자·차트 전용 */
+  /* 이동평균 선 (S9a-2, 차트 전용). 빨강·파랑·보라를 피하고 밝기 순서로 구분 */
+  --ind-ma5: #e67700;
+  --ind-ma20: #2b8a3e;
+  --ind-ma60: #0b7285;
+  --ind-ma120: var(--ink-900);
 
   /* 글꼴 */
   --font-sans: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, system-ui,
@@ -31,6 +36,7 @@
   --tracking-tight: -0.01em;
 
   /* 간격 */
+  --sp-half: 2px; /* 값과 바로 아래 줄 사이 */
   --sp-1: 4px;
   --sp-2: 8px;
   --sp-3: 12px;
@@ -81,8 +87,26 @@
   --chart-dot-r: 4px; /* 올려 보기 점 반지름 (지름 8) */
   --chart-single-r: 3px; /* 점이 하나뿐일 때 반지름 (지름 6) */
   --chart-dash: 4px; /* 처음 종가 점선 간격 */
-  --stock-label-w: 64px; /* 종목 기간 표: 라벨 열 (데스크톱) */
-  --stock-label-w-sm: 48px; /* 종목 기간 표: 라벨 열 (767px 이하) */
+  --stock-label-w: 64px; /* 시세 표: 라벨 열 (데스크톱) */
+  --stock-label-w-sm: 48px; /* 시세 표: 라벨 열 (767px 이하) */
+  --candle-price-h: 320px; /* 종목 차트 칸: 가격 (데스크톱) */
+  --candle-volume-h: 72px; /* 거래량 칸 */
+  --candle-sub-h: 96px; /* RSI·MACD 칸 */
+  --candle-price-h-sm: 240px; /* 767px 이하 */
+  --candle-volume-h-sm: 56px;
+  --candle-sub-h-sm: 72px;
+  --candle-axis-h: 28px; /* 아래 시간 축 자리 */
+  --legend-swatch-w: 12px; /* 범례 선 색 막대 */
+  --legend-item-min: 88px; /* 범례 값 한 칸 최소 폭 (올려 보기 때 줄이 안 움직이게) */
+  --quote-gap: 32px; /* 시세 표 두 묶음 사이 */
+  --daily-date-w: 96px; /* 일별 시세 날짜 칸 */
+  --tool-btn-h: 36px; /* 차트 툴바 버튼 높이 (데스크톱, 767px 이하는 --touch-min) */
+  --tool-btn-px: 10px; /* 차트 툴바 버튼 좌우 여백 */
+  --dim-opacity: 0.4; /* 누를 수 없는 툴바 버튼 */
+  --spark-h: 32px; /* 시장 칸 작은 추이 (데스크톱) */
+  --spark-h-sm: 28px; /* 767px 이하 */
+  --market-line-h: 40px; /* 홈 시장 줄 자리 (응답 기다리는 동안, 데스크톱) */
+  --market-line-h-sm: 58px; /* 767px 이하 */
   --bp-md: 768px; /* 참고용. 미디어쿼리는 CSS 변수를 못 써서 768px / 767px 를 직접 쓴다. */
 
   /* 전환 */

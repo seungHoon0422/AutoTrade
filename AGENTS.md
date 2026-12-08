@@ -76,7 +76,7 @@ PM ─▶ 기획 ─▶ (아키텍처) ─▶ 디자인 ─▶ 개발 ─▶ QA 
 | DB | SQLite → Postgres |
 | AI | Claude API (실행 에이전트 / Critic 분리) |
 | 과거 시세 | pykrx, FinanceDataReader |
-| 모의·실전 주문, 실시간 | 한국투자증권 KIS Developers (REST + WebSocket) |
+| 실시간 시세, 실전 주문 | 토스증권 Open API (REST + WebSocket). 모의 체결은 자체 (D92) |
 | 실행 | Docker Compose |
 
 폴더 (예정)

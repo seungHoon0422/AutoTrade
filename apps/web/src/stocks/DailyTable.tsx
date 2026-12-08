@@ -1,0 +1,70 @@
+/** 일별 시세 (S9a.design 4절): 최근 20거래일 일봉, 최신이 위. 봉·기간과 무관. 펼치기(숙련은 처음부터 펼침).
+ * 색은 전날 대비에만. 375에선 표만 가로로 밀리고 날짜 칸은 고정. */
+import type { DayRow } from "../api";
+import { formatCount, formatDate, formatNum, formatSignedPct } from "../format";
+import { TEXT } from "./stockText";
+
+interface DailyTableProps {
+  decimals: number;
+  days: DayRow[];
+  open: boolean;
+  onToggle: () => void;
+}
+
+export default function DailyTable({ decimals, days, open, onToggle }: DailyTableProps) {
+  const hasVolume = days.some((d) => d.volume !== null);
+  const topYear = days[0]?.date.slice(0, 4);
+  const n = (v: number) => formatNum(v, decimals);
+  return (
+    <section className="stock-daily">
+      <button type="button" className="stock-daily-toggle" aria-expanded={open} onClick={onToggle}>
+        {open ? TEXT.dailyClose : TEXT.dailyOpen}
+      </button>
+      {open && (
+        <div className="stock-daily-scroll">
+          <table className="stock-daily-table">
+            <caption className="sim-sr">{TEXT.dailyCaption}</caption>
+            <thead>
+              <tr>
+                <th scope="col">{TEXT.dailyDate}</th>
+                <th scope="col">{TEXT.close}</th>
+                <th scope="col">{TEXT.dailyChange}</th>
+                <th scope="col">{TEXT.open}</th>
+                <th scope="col">{TEXT.high}</th>
+                <th scope="col">{TEXT.low}</th>
+                {hasVolume && <th scope="col">{TEXT.volume}</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {days.map((d) => {
+                let change;
+                if (d.change === null || d.change_pct === null) change = <span className="stock-muted">–</span>;
+                else {
+                  const cls = d.change > 0 ? "sim-up" : d.change < 0 ? "sim-down" : undefined;
+                  const sign = d.change > 0 ? "+" : "";
+                  change = (
+                    <span className={cls}>
+                      {sign}
+                      {n(d.change)} ({formatSignedPct(d.change_pct)})
+                    </span>
+                  );
+                }
+                return (
+                  <tr key={d.date}>
+                    <th scope="row">{formatDate(d.date, d.date.slice(0, 4) !== topYear)}</th>
+                    <td>{n(d.close)}</td>
+                    <td>{change}</td>
+                    <td>{n(d.open)}</td>
+                    <td>{n(d.high)}</td>
+                    <td>{n(d.low)}</td>
+                    {hasVolume && <td>{d.volume === null ? "–" : formatCount(d.volume)}</td>}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}

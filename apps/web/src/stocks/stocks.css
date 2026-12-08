@@ -161,23 +161,47 @@
   color: var(--ink-500);
 }
 
-/* ---- 차트 (S7b) ---- */
+/* ---- 차트 (S7b·S9a) ---- */
 .stock-chart {
   margin-top: var(--sp-8);
 }
 
-.stock-ranges {
+/* 툴바: 왼쪽 기간, 오른쪽 봉·차트 모양·지표 */
+.stock-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--sp-1) var(--sp-4);
+}
+
+.stock-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+.stock-toolbar-scroll {
+  display: flex;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+.stock-ranges,
+.stock-btn-group {
   display: flex;
   gap: var(--sp-1);
 }
 
 .stock-range {
-  height: var(--touch-min);
-  padding: 0 var(--sp-3);
+  flex: none;
+  height: var(--tool-btn-h);
+  padding: 0 var(--tool-btn-px);
   font-size: var(--fs-13);
   line-height: var(--lh-13);
   font-weight: var(--fw-600);
   color: var(--ink-500);
+  white-space: nowrap;
   background: none;
   border: 0;
   border-radius: var(--radius-sm);
@@ -185,7 +209,7 @@
   transition: color var(--dur-fast), background-color var(--dur-fast);
 }
 
-.stock-range:hover:not(.is-on) {
+.stock-range:hover:not(.is-on):not(:disabled) {
   color: var(--ink-900);
 }
 
@@ -194,60 +218,320 @@
   background: var(--blue-50);
 }
 
+.stock-range:disabled {
+  opacity: var(--dim-opacity);
+  cursor: default;
+}
+
+/* 지표 줄 (열었을 때) */
+.stock-ind-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-4);
+  margin-top: var(--sp-2);
+}
+
+.stock-ind-ma {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.stock-ind-name {
+  margin-right: var(--sp-1);
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--ink-500);
+}
+
 .stock-chart-error {
   margin-top: var(--sp-4);
 }
 
-/* 올려 보기 때 같은 자리를 바꿔 쓴다: 높이가 변하지 않게 */
+/* 범례: 올려 보기 때 같은 자리를 바꿔 쓴다. 높이가 변하지 않게 */
+.stock-legend {
+  margin-top: var(--sp-4);
+}
+
 .stock-range-line {
   min-height: var(--lh-15);
-  margin-top: var(--sp-4);
+}
+
+.stock-legend-ohlc {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--sp-2);
+}
+
+.lg-break {
+  display: none;
+}
+
+.stock-legend-line {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--sp-4);
+  margin: var(--sp-1) 0 0;
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+}
+
+.stock-legend-item {
+  white-space: nowrap;
+}
+
+.stock-legend-line .stock-legend-item {
+  min-width: var(--legend-item-min);
+}
+
+.stock-legend-value {
+  color: var(--ink-900);
+  font-variant-numeric: tabular-nums;
+}
+
+.stock-legend-swatch {
+  display: inline-block;
+  width: var(--legend-swatch-w);
+  height: var(--border-w-strong);
+  margin-right: var(--sp-1);
+  vertical-align: middle;
 }
 
 .stock-chart-box {
   margin-top: var(--sp-2);
 }
 
-.stock-table {
+/* 차트 높이는 CandleChart가 켠 칸의 토큰 높이를 더해 정한다. 세로 끌기는 페이지 스크롤 */
+.stock-candle {
   width: 100%;
-  max-width: var(--form-max);
-  margin-top: var(--sp-6);
+  touch-action: pan-y;
+}
+
+.stock-candle-wait {
+  height: calc(var(--candle-price-h) + var(--candle-axis-h));
+}
+
+/* ---- 시세 표 ---- */
+.stock-quote {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: start; /* 줄 수가 다른 두 표(미국 4·2, 환율 3·2)가 늘어나지 않게 — 줄 높이 40 고정 */
+  column-gap: var(--quote-gap);
+  margin-top: var(--sp-10);
+}
+
+.stock-quote-table {
+  width: 100%;
   border-collapse: collapse;
 }
 
-.stock-table th,
-.stock-table td {
-  height: var(--sp-8);
+.stock-quote-table th,
+.stock-quote-table td {
+  height: var(--sp-10);
   padding: 0;
   vertical-align: middle;
+  border-bottom: var(--border);
 }
 
-.stock-table th {
-  width: var(--stock-label-w);
+.stock-quote-table th {
   font-size: var(--fs-13);
   line-height: var(--lh-13);
   font-weight: var(--fw-400);
   color: var(--ink-500);
   text-align: left;
+  white-space: nowrap;
 }
 
-.stock-table-date {
-  font-size: var(--fs-15);
-  line-height: var(--lh-15);
+.stock-quote-date {
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
   color: var(--ink-500);
+  white-space: nowrap;
 }
 
-.stock-table-value {
+.stock-quote-value {
   font-size: var(--fs-15);
   line-height: var(--lh-15);
   color: var(--ink-900);
   text-align: right;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 일별 시세 ---- */
+.stock-daily {
+  margin-top: var(--sp-10);
+  border-top: var(--border);
+}
+
+.stock-daily-toggle {
+  height: var(--touch-min);
+  padding: 0;
+  font: inherit;
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  font-weight: var(--fw-600);
+  color: var(--blue-600);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.stock-daily-toggle:active {
+  color: var(--blue-700);
+}
+
+.stock-daily-scroll {
+  overflow-x: auto;
+}
+
+.stock-daily-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.stock-daily-table th,
+.stock-daily-table td {
+  height: var(--sp-10);
+  padding: 0 0 0 var(--sp-4);
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  color: var(--ink-900);
+  text-align: right;
+  white-space: nowrap;
+  vertical-align: middle;
+  border-bottom: var(--border);
+}
+
+.stock-daily-table thead th {
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  font-weight: var(--fw-400);
+  color: var(--ink-500);
+}
+
+.stock-daily-table th:first-child {
+  width: var(--daily-date-w);
+  padding-left: 0;
+  text-align: left;
+}
+
+.stock-daily-table tbody th {
+  font-weight: var(--fw-400);
+}
+
+/* ---- 시장 6칸 (S9b) ---- */
+.market {
+  margin-top: var(--sp-10);
+}
+
+.market-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: var(--sp-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.market-cell {
+  min-width: 0;
+  border-top: var(--border);
+}
+
+.market-link {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: var(--sp-4) 0;
+  color: var(--ink-900);
+  text-decoration: none;
+}
+
+a.market-link:hover {
+  background: var(--bg-sub);
+}
+
+a.market-link:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--focus-offset) * -1);
+}
+
+.market-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: var(--sp-2);
+}
+
+.market-name {
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  font-weight: var(--fw-500);
+  word-break: keep-all;
+}
+
+.market-date {
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--ink-500);
+  white-space: nowrap;
+}
+
+.market-value {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-20);
+  line-height: var(--lh-20);
+  font-weight: var(--fw-600);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.market-change {
+  margin-top: var(--sp-half);
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  font-weight: var(--fw-500);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.market-failed {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--ink-500);
+}
+
+.market-spark {
+  margin-top: var(--sp-2);
+  height: var(--spark-h);
+}
+
+.market-spark .line-chart {
+  height: 100%;
+  padding: 0;
+}
+
+.market-retry {
+  margin-top: var(--sp-4);
+  padding: 0;
+  font: inherit;
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  font-weight: var(--fw-600);
+  color: var(--blue-600);
+  background: none;
+  border: 0;
+  cursor: pointer;
 }
 
 /* ---- 관계 줄 ---- */
 .stock-relation {
-  margin-top: var(--sp-8);
+  margin-top: var(--sp-10);
   padding-top: var(--sp-4);
   border-top: var(--border);
 }
@@ -274,20 +558,126 @@
 }
 
 @media (max-width: 767px) {
-  .stock-range {
+  .market {
+    margin-top: var(--sp-8);
+  }
+
+  .market-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: var(--sp-4);
+  }
+
+  .market-spark {
+    height: var(--spark-h-sm);
+  }
+
+  .stock-chart {
+    margin-top: var(--sp-6);
+  }
+
+  /* 1줄: 기간 6개 같은 폭 / 2줄: 봉·차트 모양(넘치면 그 묶음만 가로로 밀림) + 지표(오른쪽 끝) */
+  .stock-toolbar {
+    row-gap: var(--sp-1);
+  }
+
+  .stock-ranges {
+    flex: 1 1 100%;
+  }
+
+  .stock-ranges .stock-range {
     flex: 1;
     padding: 0;
+  }
+
+  .stock-range {
+    height: var(--touch-min);
+  }
+
+  .stock-toolbar-right {
+    flex: 1 1 100%;
+  }
+
+  .stock-toolbar-scroll {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .stock-toolbar-scroll::-webkit-scrollbar {
+    display: none;
+  }
+
+  .stock-ind-button {
+    margin-left: auto;
   }
 
   .stock-range-line {
     min-height: calc(var(--lh-15) * 2);
   }
 
-  .stock-table th {
-    width: var(--stock-label-w-sm);
+  /* 올려 보기 2줄: 날짜 종가 거래량 / 시가 고가 저가. 기간 1년 이하면 날짜 연도 뺌 */
+  .lg-break {
+    display: block;
+    flex-basis: 100%;
+    order: 4;
   }
 
-  .stock-table td {
+  .lg-date {
+    order: 1;
+  }
+
+  .lg-close {
+    order: 2;
+  }
+
+  .lg-vol {
+    order: 3;
+  }
+
+  .lg-open {
+    order: 5;
+  }
+
+  .lg-high {
+    order: 6;
+  }
+
+  .lg-low {
+    order: 7;
+  }
+
+  .stock-legend-year {
+    display: none;
+  }
+
+  .stock-candle-wait {
+    height: calc(var(--candle-price-h-sm) + var(--candle-axis-h));
+  }
+
+  .stock-quote {
+    grid-template-columns: 1fr;
+    margin-top: var(--sp-8);
+  }
+
+  .stock-relation,
+  .stock-daily {
+    margin-top: var(--sp-8);
+  }
+
+  .stock-quote-table th,
+  .stock-relation-text {
     word-break: keep-all;
+  }
+
+  .stock-daily-table th,
+  .stock-daily-table td {
+    font-size: var(--fs-13);
+    line-height: var(--lh-13);
+  }
+
+  /* 표만 가로로 밀리고 날짜 칸은 고정 */
+  .stock-daily-table th:first-child {
+    position: sticky;
+    left: 0;
+    background: var(--bg);
   }
 }
