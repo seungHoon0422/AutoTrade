@@ -120,6 +120,8 @@ export interface Run {
   /** 계산에 넣지 않은 것 (guardrails costs.yaml excluded 키). L1e1 전 실행·v1 = null */
   costs_excluded?: string[] | null;
   price_source: "fdr" | "fake";
+  /** 이 실행의 계산 조건이 지금과 같은가 (서버가 conditions_key로 판단, L1e3). v1·키 없음 = false. 프론트는 키를 비교하지 않는다 */
+  same_conditions: boolean;
   /** 날짜순 (D39) */
   trades: Trade[];
 }
@@ -132,6 +134,9 @@ export interface Conditions {
 
 /** 시세를 받지 못함: 503 prices_unavailable 또는 실행 요청 timeout */
 export class PricesUnavailableError extends Error {}
+
+/** 저장해 둔 시세가 기록과 다름: 503 prices_mismatch (L1e3). 다시 시도로 안 풀려 PricesUnavailableError와 따로 둔다 */
+export class PricesMismatchError extends Error {}
 
 const TIMEOUT_MS = 8000;
 const RUN_TIMEOUT_MS = 60_000; // 첫 실행은 시세를 받느라 수 초 (D32)
@@ -206,7 +211,8 @@ export async function getRun(id: number): Promise<Run | null> {
   return ((await res.json()) as { run: Run | null }).run;
 }
 
-/** 한 번 돌리기 (동기). 201 → run. 503 prices_unavailable·timeout → PricesUnavailableError. 그 밖은 throw. */
+/** 한 번 돌리기 (동기). 201 → run. 503 prices_unavailable·timeout → PricesUnavailableError,
+ * 503 prices_mismatch → PricesMismatchError. 그 밖은 throw. */
 export async function postRun(): Promise<Run> {
   let res: Response;
   try {
@@ -223,6 +229,7 @@ export async function postRun(): Promise<Run> {
       .then((d: { detail?: unknown }) => d.detail)
       .catch(() => undefined);
     if (detail === "prices_unavailable") throw new PricesUnavailableError(detail);
+    if (detail === "prices_mismatch") throw new PricesMismatchError(detail);
   }
   throw new Error(`POST /api/runs ${res.status}`);
 }
@@ -293,7 +300,7 @@ export async function rejectProposal(id: number): Promise<Proposal> {
 }
 
 /** 검증 (동기, 시세를 받는다). 201 → proposal. 503 prices_unavailable·timeout → PricesUnavailableError,
- * 409 조건 바뀜 → ConditionsChangedError, 그 밖의 409 → NotOpenError. 그 밖은 throw. */
+ * 503 prices_mismatch → PricesMismatchError, 409 조건 바뀜 → ConditionsChangedError, 그 밖의 409 → NotOpenError. 그 밖은 throw. */
 export async function validateProposal(id: number): Promise<Proposal> {
   let res: Response;
   try {
@@ -306,6 +313,7 @@ export async function validateProposal(id: number): Promise<Proposal> {
   if (res.status === 503 || res.status === 409) {
     const detail = await detailOf(res); // 프록시의 5xx와 구분
     if (detail === "prices_unavailable") throw new PricesUnavailableError(detail);
+    if (detail === "prices_mismatch") throw new PricesMismatchError(detail);
     if (detail === "conditions_changed" || detail === "strategy_invalid") throw new ConditionsChangedError(detail);
     if (res.status === 409) throw new NotOpenError(String(detail));
   }

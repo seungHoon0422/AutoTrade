@@ -7,6 +7,7 @@ import {
   getLatestRun,
   isOpen,
   postRun,
+  PricesMismatchError,
   PricesUnavailableError,
   type Agent,
   type Conditions,
@@ -21,7 +22,7 @@ import { formatLocal, formatWon } from "../format";
 import { TEXT as PROPOSAL_TEXT } from "../proposals/proposalText";
 import SimDetails from "./SimDetails";
 import SimResult from "./SimResult";
-import { TEXT } from "./simText";
+import { STALE_LINE, staleOf, TEXT } from "./simText";
 import "../components/Button.css";
 import "../onboarding/onboarding.css"; // .result-time, .basis-table
 import "../agent/agent.css"; // .agent-col, .agent-h2, .agent-big, .agent-status ...
@@ -31,8 +32,30 @@ import "./simulation.css";
 const LOADING_DELAY_MS = 300;
 
 type Phase = "loading" | "error" | "empty" | "ready";
-/** 결과가 없을 때 버튼 자리 */
-type RunState = "idle" | "running" | "pricesFailed" | "serverFailed";
+/** 결과가 없을 때 버튼 자리. pricesMismatch는 새로 고침 전까지 그대로 (L1e3) */
+type RunState = "idle" | "running" | "pricesFailed" | "pricesMismatch" | "serverFailed";
+
+/** 버튼 자리 하나: 돌리는 중 / 실패 줄(다시 시도) / 시세 불일치 줄(버튼 없음) / 버튼 */
+function runSlot(runState: RunState, label: string, start: () => void) {
+  if (runState === "running") {
+    return (
+      <p className="agent-muted" aria-live="polite">
+        {TEXT.running}
+      </p>
+    );
+  }
+  if (runState === "pricesMismatch") return <ErrorLine message={TEXT.pricesMismatch} />;
+  if (runState === "pricesFailed" || runState === "serverFailed") {
+    return (
+      <ErrorLine
+        message={runState === "pricesFailed" ? TEXT.pricesFailed : TEXT.error}
+        retryLabel={TEXT.retry}
+        onRetry={start}
+      />
+    );
+  }
+  return <Button onClick={start}>{label}</Button>;
+}
 
 export default function SimulationPage() {
   const [phase, setPhase] = useState<Phase>("loading");
@@ -94,11 +117,11 @@ export default function SimulationPage() {
     );
   }, [searchParams, setSearchParams]);
 
-  // 불러온 뒤 한 번: 지금 규칙으로 돌린 결과가 이미 있으면 돌리지 않는다(중복 실행 방지)
+  // 불러온 뒤 한 번: 지금 규칙·계산 조건으로 돌린 결과가 이미 있으면 돌리지 않는다(중복 실행 방지, L1e3)
   useEffect(() => {
     if (phase !== "ready" || !agent || !autoStart.current) return;
     autoStart.current = false;
-    if (!run || run.harness_version !== agent.version) void start();
+    if (!run || staleOf(run, agent)) void start();
   });
 
   async function retryLoad() {
@@ -122,7 +145,9 @@ export default function SimulationPage() {
         .then((a) => alive.current && a && setAgent(a))
         .catch(() => undefined);
     } catch (e) {
-      if (alive.current) setRunState(e instanceof PricesUnavailableError ? "pricesFailed" : "serverFailed");
+      if (!alive.current) return;
+      if (e instanceof PricesMismatchError) setRunState("pricesMismatch");
+      else setRunState(e instanceof PricesUnavailableError ? "pricesFailed" : "serverFailed");
     } finally {
       busy.current = false;
     }
@@ -169,30 +194,14 @@ export default function SimulationPage() {
         : autoAppliedTo(latestProposal, { runId: run.id })
           ? PROPOSAL_TEXT.autoAppliedLink
           : null;
-      // 승인이나 자동 적용으로 규칙이 바뀐 뒤 아직 안 돌렸으면 한 줄 + "돌려 보기" (S6a, 같으면 없음)
+      // 규칙(승인·자동 적용)이나 계산 조건이 바뀐 뒤 아직 안 돌렸으면 한 줄 + "돌려 보기" (S6a·L1e3, 같으면 없음)
+      const stale = staleOf(run, agent);
       let rerun = null;
-      if (run.harness_version !== agent.version) {
-        let slot;
-        if (runState === "running") {
-          slot = (
-            <p className="agent-muted" aria-live="polite">
-              {TEXT.running}
-            </p>
-          );
-        } else if (runState === "pricesFailed" || runState === "serverFailed") {
-          slot = (
-            <ErrorLine
-              message={runState === "pricesFailed" ? TEXT.pricesFailed : TEXT.error}
-              retryLabel={TEXT.retry}
-              onRetry={start}
-            />
-          );
-        } else {
-          slot = <Button onClick={start}>{TEXT.rerun}</Button>;
-        }
+      if (stale) {
+        const slot = runSlot(runState, TEXT.rerun, start);
         rerun = (
           <div className="sim-rerun">
-            <p className="agent-note">{TEXT.ruleChanged}</p>
+            <p className="agent-note">{STALE_LINE[stale]}</p>
             <div className="sim-rerun-slot">{slot}</div>
           </div>
         );
@@ -217,24 +226,7 @@ export default function SimulationPage() {
         </>
       );
     } else {
-      let slot;
-      if (runState === "running") {
-        slot = (
-          <p className="agent-muted" aria-live="polite">
-            {TEXT.running}
-          </p>
-        );
-      } else if (runState === "pricesFailed" || runState === "serverFailed") {
-        slot = (
-          <ErrorLine
-            message={runState === "pricesFailed" ? TEXT.pricesFailed : TEXT.error}
-            retryLabel={TEXT.retry}
-            onRetry={start}
-          />
-        );
-      } else {
-        slot = <Button onClick={start}>{TEXT.start}</Button>;
-      }
+      const slot = runSlot(runState, TEXT.start, start);
       body = (
         <section className="sim-section">
           {heading}

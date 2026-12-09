@@ -131,3 +131,144 @@ def test_fixture_run_kr_has_no_fx(client):
     skips = [t for t in run["trades"] if t["action"] == "skip"]
     assert sorted(t["reason"]["why"] for t in skips) == ["budget", "budget", "no_open"]
     assert sum(t["costs_krw"]["total"] for t in run["trades"]) == run["summary"]["costs_krw"]["total"]
+
+
+# ---- L1e3 지금 조건과 같은지 (conditions_key 하나 비교, 시세 없이) ------------------------------
+
+def _set_inputs(run_id, change):
+    inputs = json.loads(_q("SELECT inputs FROM runs WHERE id = ?", (run_id,))[0][0])
+    change(inputs)
+    _q("UPDATE runs SET inputs = ? WHERE id = ?", (json.dumps(inputs), run_id))  # 테스트 DB에서만
+
+
+def test_same_conditions_true_in_all_four_places(client):
+    run = _run(client, US_EXPERT)  # 실행 직후 POST
+    assert run["same_conditions"] is True
+    assert client.get("/api/runs/latest").json()["run"]["same_conditions"] is True
+    assert client.get(f"/api/runs/{run['id']}").json()["run"]["same_conditions"] is True
+    assert client.get("/api/home").json()["run"]["same_conditions"] is True
+    assert "conditions_key" not in run  # 키·지문은 응답에 넣지 않는다
+
+
+def test_same_conditions_false_when_costs_key_differs(client):
+    """비용 표 지문만 다른 v2 행 → 다름 (L1e3 ①). 다른 저장값은 그대로."""
+    run = _run(client, KR_EXPERT)
+
+    def other_costs(inputs):
+        inputs["costs"]["hash"] = "sha256:" + "1" * 64
+        inputs["conditions_key"] = "sha256:" + "0" * 64
+    _set_inputs(run["id"], other_costs)
+    assert client.get("/api/runs/latest").json()["run"]["same_conditions"] is False
+    assert client.get(f"/api/runs/{run['id']}").json()["run"]["same_conditions"] is False
+    assert client.get("/api/home").json()["run"]["same_conditions"] is False
+
+
+def test_same_conditions_false_without_key(client):
+    """키 없는 실행(v1) = 다름."""
+    from tests.test_runs_v2 import V1_EQUITY, V1_INPUTS, V1_SUMMARY, V1_TRADES
+
+    client.post("/api/onboarding", json=US_EXPERT)
+    hv = _q("SELECT id FROM harness_versions")[0][0]
+    _q("""INSERT INTO runs (user_id, harness_version_id, kind, inputs, trades, equity, summary, created_at)
+          VALUES (1, ?, 'backtest', ?, ?, ?, ?, ?)""",
+       (hv, json.dumps(V1_INPUTS), json.dumps(V1_TRADES), json.dumps(V1_EQUITY), json.dumps(V1_SUMMARY),
+        db.utc_now()))
+    assert "conditions_key" not in V1_INPUTS
+    assert client.get("/api/runs/latest").json()["run"]["same_conditions"] is False
+    assert client.get("/api/home").json()["run"]["same_conditions"] is False
+
+
+def test_same_conditions_false_when_engine_changes(client, monkeypatch):
+    from app import backtest
+
+    run = _run(client, US_EXPERT)
+    monkeypatch.setattr(backtest, "ENGINE_VERSION", backtest.ENGINE_VERSION + 1)
+    assert client.get(f"/api/runs/{run['id']}").json()["run"]["same_conditions"] is False
+
+
+def test_fake_run_differs_from_real_source(client):
+    """가짜 실행과 실제 실행은 시세 출처가 달라 서로 다름 (의도, L1e3 가짜 모드)."""
+    from app import prices
+    from app.main import app
+
+    run = _run(client, US_EXPERT)
+    app.dependency_overrides[prices.price_source] = lambda: prices.FdrPrices()
+    try:
+        assert client.get(f"/api/runs/{run['id']}").json()["run"]["same_conditions"] is False
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_rule_change_keeps_same_conditions(client):
+    """규칙만 바뀐 경우(승인): 조건은 그대로 같음 → 화면은 규칙 줄만 (S6a 그대로)."""
+    run = _run(client, US_EXPERT)
+    p = client.get("/api/proposals/latest").json()["proposal"]
+    assert client.post(f"/api/proposals/{p['id']}/validate").status_code == 201
+    agent = client.post(f"/api/proposals/{p['id']}/approve").json()["agent"]
+    again = client.get("/api/runs/latest").json()["run"]
+    assert again["id"] == run["id"] and again["harness_version"] != agent["version"]
+    assert again["same_conditions"] is True
+
+
+# ---- L1e3 ③ 저장해 둔 시세가 기록과 다름 → 503 prices_mismatch -----------------------------------
+
+def _cached_source(cache):
+    """임시 캐시 폴더를 쓰는 FdrPrices. 받기 = 가짜 픽스처 값 (실제 값 아님, 외부 호출 0)."""
+    from app import prices
+
+    fake = prices.FakePrices()
+    return prices.FdrPrices(
+        cache,
+        fetch_bars=lambda code, start, end: fake.bars("us", [code], start, end)[code],
+        fetch_fx=lambda symbol, start, end: fake.fx("fred_dexkous", start, end),
+    )
+
+
+def test_cache_mismatch_run_503_own_detail(client, tmp_path):
+    from app import prices
+    from app.main import app
+
+    real_before = sorted(p.name for p in prices.DEFAULT_CACHE_DIR.rglob("*.json")) \
+        if prices.DEFAULT_CACHE_DIR.exists() else []
+    cache = tmp_path / "prices"
+    app.dependency_overrides[prices.price_source] = lambda: _cached_source(cache)
+    try:
+        client.post("/api/onboarding", json=US_EXPERT)
+        assert client.post("/api/runs").status_code == 201  # 캐시를 쓴다
+        files = sorted((cache / "fdr" / "bars").rglob("*.json"))
+        target = files[0]
+        data = json.loads(target.read_text(encoding="utf-8"))
+        data["bars"][0][2] += 1  # 값 하나만 바꿈 (지문은 그대로)
+        target.write_text(json.dumps(data), encoding="utf-8")
+        tampered = target.read_text(encoding="utf-8")
+        res = client.post("/api/runs")
+    finally:
+        app.dependency_overrides.clear()
+    assert res.status_code == 503 and res.json() == {"detail": "prices_mismatch"}  # 경로·사유 없음
+    assert _q("SELECT COUNT(*) FROM runs")[0][0] == 1  # 새 행 0
+    assert target.read_text(encoding="utf-8") == tampered  # 덮어쓰지 않는다
+    after = sorted(p.name for p in prices.DEFAULT_CACHE_DIR.rglob("*.json")) \
+        if prices.DEFAULT_CACHE_DIR.exists() else []
+    assert after == real_before  # 실제 data/prices 그대로
+
+
+def test_cache_mismatch_validate_503_own_detail(client):
+    from app import prices
+    from app.main import app
+
+    class Broken(prices.FakePrices):
+        def bars(self, market, codes, start, end):
+            raise prices.CacheMismatch("/secret/path/AAPL.json: 지문 불일치")
+
+    client.post("/api/onboarding", json=US_EXPERT)
+    client.post("/api/runs")
+    p = client.get("/api/proposals/latest").json()["proposal"]
+    assert p is not None
+    app.dependency_overrides[prices.price_source] = lambda: Broken()
+    try:
+        res = client.post(f"/api/proposals/{p['id']}/validate")
+    finally:
+        app.dependency_overrides.clear()
+    assert res.status_code == 503 and res.json() == {"detail": "prices_mismatch"}
+    assert "secret" not in res.text
+    assert _q("SELECT COUNT(*) FROM runs WHERE kind = 'validation'")[0][0] == 0

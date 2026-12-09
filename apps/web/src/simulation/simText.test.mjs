@@ -1,4 +1,4 @@
-// node --test apps/web/src/simulation/simText.test.mjs — L1e1 비용 줄·비용 표·조건 문구 (L1e.design 1·2·8·10절)
+// node --test apps/web/src/simulation/simText.test.mjs — L1e1 비용 줄·비용 표·조건 문구 (L1e.design 1·2·8·10절), L1e3 바뀜 줄 (11·14·15절)
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -10,6 +10,8 @@ import {
   fxRuleOf,
   grossPnlOf,
   noteOf,
+  STALE_LINE,
+  staleOf,
   TEXT,
 } from "./simText.ts";
 
@@ -121,4 +123,27 @@ test("문구 규칙: 가운뎃점 없음, 문장은 해요체, bp·영어 키 �
   assert.equal(TEXT.ruleStopV2(10), "종가가 산 값보다 10% 이상 내리면 다음 거래일 시가에 팔고, 다시 사지 않았어요.");
   assert.equal(TEXT.fxValue("1,400.00", "1월 2일"), "1,400.00 원 (1월 2일)");
   assert.equal(TEXT.periodValue("1월 2일", "1월 8일"), "1월 2일 ~ 1월 8일");
+});
+
+// ---- L1e3 바뀜 이유 (L1e.design 11·14·15절) ----
+
+test("staleOf: 규칙만 / 계산 조건만 / 둘 다 / 같음", () => {
+  const agent = { version: 2 };
+  assert.equal(staleOf({ harness_version: 2, same_conditions: true }, agent), null);
+  assert.equal(staleOf({ harness_version: 1, same_conditions: true }, agent), "rule");
+  assert.equal(staleOf({ harness_version: 2, same_conditions: false }, agent), "conditions");
+  assert.equal(staleOf({ harness_version: 1, same_conditions: false }, agent), "both");
+  assert.equal(staleOf({ harness_version: 2 }, agent), "conditions"); // 값이 없으면 같다고 보지 않는다
+});
+
+test("바뀜 줄 문구 = 디자인 14절, 규칙만은 S6a 글자 그대로", () => {
+  assert.equal(STALE_LINE.rule, "규칙이 바뀌었어요. 바뀐 규칙으로는 아직 돌리지 않았어요.");
+  assert.equal(STALE_LINE.conditions, "계산 조건이 바뀌었어요. 바뀐 조건으로는 아직 돌리지 않았어요.");
+  assert.equal(STALE_LINE.both, "규칙과 계산 조건이 바뀌었어요. 바뀐 뒤로는 아직 돌리지 않았어요.");
+  assert.equal(TEXT.pricesMismatch, "저장해 둔 시세가 맞지 않아 계산을 멈췄어요.");
+  assert.equal(TEXT.rerun, "돌려 보기");
+  for (const line of [...Object.values(STALE_LINE), TEXT.pricesMismatch]) {
+    assert.doesNotMatch(line, /·|[A-Za-z]|캐시|지문|키|엔진|버전/, line);
+    assert.match(line, /요\.$/, line);
+  }
 });

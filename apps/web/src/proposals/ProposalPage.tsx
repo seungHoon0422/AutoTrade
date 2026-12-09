@@ -8,6 +8,7 @@ import {
   getLatestRun,
   isOpen,
   NotOpenError,
+  PricesMismatchError,
   PricesUnavailableError,
   rejectProposal,
   validateProposal,
@@ -65,6 +66,8 @@ export default function ProposalPage() {
   const [action, setAction] = useState<ActionState>("idle");
   /** 검증 응답 409 conditions_changed: 같은 화면에선 "검증"을 다시 보이지 않는다 */
   const [conditionsChanged, setConditionsChanged] = useState(false);
+  /** 검증 응답 503 prices_mismatch: 새로 고침 전까지 "검증"을 숨기고 불일치 줄 (L1e3) */
+  const [pricesMismatch, setPricesMismatch] = useState(false);
   const [focus, setFocus] = useState<Focus>(null);
   const doneRef = useRef<HTMLParagraphElement>(null);
   const resultRef = useRef<HTMLParagraphElement>(null);
@@ -138,7 +141,10 @@ export default function ProposalPage() {
     } catch (e) {
       if (!alive.current) return;
       if (e instanceof NotOpenError) await reloadProposal(failed);
-      else if (e instanceof PricesUnavailableError) setAction("pricesFailed");
+      else if (e instanceof PricesMismatchError) {
+        setPricesMismatch(true);
+        setAction("idle");
+      } else if (e instanceof PricesUnavailableError) setAction("pricesFailed");
       else if (e instanceof ConditionsChangedError) {
         setConditionsChanged(true);
         setAction("idle");
@@ -237,6 +243,12 @@ export default function ProposalPage() {
             {TEXT.validating}
           </p>
         );
+      } else if (pricesMismatch && !validated) {
+        note = (
+          <p className="prop-note" role="alert">
+            {TEXT.pricesMismatch}
+          </p>
+        );
       } else if (conditionsChanged && !validated) {
         note = <p className="prop-note">{TEXT.conditionsChanged}</p>;
       } else if (!validated && !locked) {
@@ -252,7 +264,8 @@ export default function ProposalPage() {
                 {TEXT.approve}
               </Button>
             ) : (
-              !conditionsChanged && (
+              !conditionsChanged &&
+              !pricesMismatch && (
                 <Button onClick={validate} disabled={locked}>
                   {TEXT.validate}
                 </Button>

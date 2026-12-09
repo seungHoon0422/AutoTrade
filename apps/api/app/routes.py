@@ -107,7 +107,10 @@ def _last_change(conn: sqlite3.Connection, user_id: int) -> dict[str, Any] | Non
 
 
 @router.get("/home")
-def get_home(user_id: int = Depends(current_user_id)) -> dict[str, Any]:
+def get_home(
+    user_id: int = Depends(current_user_id),
+    source: prices.PriceSource = Depends(prices.price_source),
+) -> dict[str, Any]:
     """홈 = 읽기 API 하나 (S8, D41). 기존 조회 함수 재사용, 쓰기 없음.
     agent·settings·run·conditions 예외 → 500. equity·proposal·last_change 예외 → 그 키만 null."""
     conn = connect()
@@ -117,7 +120,7 @@ def get_home(user_id: int = Depends(current_user_id)) -> dict[str, Any]:
             return {"agent": None, "settings": {"auto_apply": False}, "run": None, "conditions": None,
                     "equity": None, "proposal": None, "last_change": None}
         auto_apply = user_settings.auto_apply_enabled(conn, user_id)
-        run = runs.latest(conn, user_id)
+        run = runs.latest(conn, user_id, source.name)  # same_conditions: 시세 없이 키 비교만 (L1e3)
         conditions = guardrails.backtest()
         equity = None if run is None else _optional("equity", lambda: runs.equity_of(conn, user_id, run["id"]))
         return {
@@ -249,12 +252,19 @@ def post_onboarding(body: OnboardingIn, user_id: int = Depends(current_user_id))
         conn.close()
 
 
+def _mismatch(e: prices.CacheMismatch) -> HTTPException:
+    """저장해 둔 시세(캐시 파일)가 기록과 다름 → 503 prices_mismatch. 파일 이름·사유는 서버 로그에만 (L1e3)."""
+    log.warning("price cache mismatch: %s", e)
+    return HTTPException(status_code=503, detail="prices_mismatch")
+
+
 @router.post("/runs", status_code=201)
 def post_run(
     user_id: int = Depends(current_user_id),
     source: prices.PriceSource = Depends(prices.price_source),
 ) -> dict[str, Any]:
     """동기 실행. 매번 새로 계산해 새 행 (D32). 실패하면 runs·캐시 저장 0.
+    503 prices_unavailable / 503 prices_mismatch(저장해 둔 시세가 기록과 다름, 다시 해도 안 풀림. L1e3).
 
     run 커밋 뒤 별도 트랜잭션으로 제안 생성 (D51). 제안이 안 생기거나 실패해도 run 응답은 그대로.
     """
@@ -266,6 +276,8 @@ def post_run(
             raise HTTPException(status_code=409, detail="no_agent") from None
         except backtest.StrategyError:
             raise HTTPException(status_code=409, detail="strategy_invalid") from None
+        except prices.CacheMismatch as e:
+            raise _mismatch(e) from None
         except prices.PriceError:
             raise HTTPException(status_code=503, detail="prices_unavailable") from None
         try:
@@ -278,22 +290,29 @@ def post_run(
 
 
 @router.get("/runs/latest")
-def get_latest_run(user_id: int = Depends(current_user_id)) -> dict[str, Any]:
+def get_latest_run(
+    user_id: int = Depends(current_user_id),
+    source: prices.PriceSource = Depends(prices.price_source),
+) -> dict[str, Any]:
     """최근 실행 + 지금 평가 조건(결과 없을 때 h2용). 실행이 없으면 run null (D11·D32)."""
     conn = connect()
     try:
-        run = runs.latest(conn, user_id)
+        run = runs.latest(conn, user_id, source.name)
     finally:
         conn.close()
     return {"run": run, "conditions": guardrails.backtest()}
 
 
 @router.get("/runs/{run_id}")
-def get_run(run_id: int, user_id: int = Depends(current_user_id)) -> dict[str, Any]:
+def get_run(
+    run_id: int,
+    user_id: int = Depends(current_user_id),
+    source: prices.PriceSource = Depends(prices.price_source),
+) -> dict[str, Any]:
     """그 실행 하나. 없거나 내 것 아니면 run null (D39). /runs/latest 뒤에 둔다."""
     conn = connect()
     try:
-        return {"run": runs.by_id(conn, user_id, run_id)}
+        return {"run": runs.by_id(conn, user_id, run_id, source.name)}
     finally:
         conn.close()
 
@@ -331,7 +350,7 @@ def post_validate_proposal(
 ) -> dict[str, Any]:
     """검증: 같은 기간·금액·종목 후보로 제안대로 다시 계산 (D53). 실패하면 runs 저장 0.
     404 proposal_not_found / 409 not_open·already_validated·conditions_changed·strategy_invalid /
-    503 prices_unavailable."""
+    503 prices_unavailable·prices_mismatch."""
     conn = connect()
     try:
         try:
@@ -346,6 +365,8 @@ def post_validate_proposal(
             raise HTTPException(status_code=409, detail="conditions_changed") from None
         except backtest.StrategyError:
             raise HTTPException(status_code=409, detail="strategy_invalid") from None
+        except prices.CacheMismatch as e:
+            raise _mismatch(e) from None
         except prices.PriceError:
             raise HTTPException(status_code=503, detail="prices_unavailable") from None
     finally:

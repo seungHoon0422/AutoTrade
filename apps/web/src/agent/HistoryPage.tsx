@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { getHistory, postRun, PricesUnavailableError, type HistoryItem, type KeyValueKey } from "../api";
+import {
+  getHistory,
+  postRun,
+  PricesMismatchError,
+  PricesUnavailableError,
+  type HistoryItem,
+  type KeyValueKey,
+} from "../api";
 import Button from "../components/Button";
 import ErrorLine from "../components/ErrorLine";
 import Page from "../components/Page";
@@ -24,7 +31,7 @@ const LOADING_DELAY_MS = 300;
 
 type Phase = "loading" | "error" | "empty" | "ready";
 /** "돌려 보기" 자리 (지금 규칙에 결과가 없을 때) */
-type RunState = "idle" | "running" | "pricesFailed" | "serverFailed";
+type RunState = "idle" | "running" | "pricesFailed" | "pricesMismatch" | "serverFailed";
 
 function kvOf(key: KeyValueKey) {
   return KEY_VALUES.find((kv) => kv.key === key);
@@ -96,7 +103,9 @@ export default function HistoryPage() {
       await load();
       if (alive.current) setRunState("idle");
     } catch (e) {
-      if (alive.current) setRunState(e instanceof PricesUnavailableError ? "pricesFailed" : "serverFailed");
+      if (!alive.current) return;
+      if (e instanceof PricesMismatchError) setRunState("pricesMismatch"); // 새로 고침 전까지 (L1e3)
+      else setRunState(e instanceof PricesUnavailableError ? "pricesFailed" : "serverFailed");
     } finally {
       busy.current = false;
     }
@@ -479,6 +488,8 @@ function RunSlot({ runState, onRun }: { runState: RunState; onRun: () => void })
         {TEXT.running}
       </p>
     );
+  } else if (runState === "pricesMismatch") {
+    slot = <ErrorLine message={TEXT.pricesMismatch} />;
   } else if (runState === "pricesFailed" || runState === "serverFailed") {
     slot = (
       <ErrorLine

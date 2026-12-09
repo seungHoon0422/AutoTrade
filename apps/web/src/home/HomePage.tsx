@@ -7,9 +7,9 @@ import Page from "../components/Page";
 import { TEXT as DEC_TEXT } from "../decisions/decisionText";
 import { formatAbsPct, formatDate, formatSignedPct, formatSignedWon, formatWon } from "../format";
 import { KEY_VALUES, MARKET_LABEL, RISK_LABEL } from "../onboarding/onboardingText";
-import { costLineOf, RUN_NOW_PATH, TEXT as SIM_TEXT } from "../simulation/simText";
+import { costLineOf, RUN_NOW_PATH, staleOf, TEXT as SIM_TEXT } from "../simulation/simText";
 import StockSearch from "../stocks/StockSearch";
-import { changeLine, proposalLine, TEXT } from "./homeText";
+import { changeLine, HOME_STALE_LINE, proposalLine, TEXT } from "./homeText";
 import MarketLine, { useMarketLine } from "./MarketLine";
 import "../components/Button.css";
 import "../agent/agent.css"; // .agent-col, .agent-status, .agent-muted, .agent-start, .agent-big
@@ -143,12 +143,13 @@ function SimulationBlock({ home, agent }: { home: Home; agent: Agent }) {
   const basis = run ?? conditions;
   if (!basis) return null;
   const year = Number(basis.period.start.slice(0, 4));
+  const stale = run ? staleOf(run, agent) : null; // 규칙·계산 조건 바뀜 (L1e3, 모의매매와 같은 판단)
   return (
     <Block title={TEXT.hSimulation} to="/simulation">
-      {/* 규칙 바뀜 줄은 맨 위: 파란 링크가 하락 파랑 손익과 붙지 않게 */}
-      {run && run.harness_version !== agent.version && (
+      {/* 바뀜 줄은 맨 위: 파란 링크가 하락 파랑 손익과 붙지 않게 */}
+      {stale && (
         <div className="home-rerun">
-          <p className="agent-note">{TEXT.ruleChanged}</p>
+          <p className="agent-note">{HOME_STALE_LINE[stale]}</p>
           <Link to={RUN_NOW_PATH} className="btn btn--text btn--blue">
             {TEXT.run}
           </Link>

@@ -42,11 +42,6 @@ class ConditionsChanged(Exception):
     """검증 실행의 계산 조건이 근거 실행과 다름 (D53). INSERT 없음."""
 
 
-# 근거 실행과 같아야 하는 inputs 값 (D53). 다른 건 바꾼 키 하나뿐 (절대 규칙 3).
-# 근거 inputs에 conditions_key가 있으면 그것도 같아야 한다 (비용 표·체결 규칙이 바뀐 뒤 같은 조건인 척 못 하게, D144)
-SAME_CONDITIONS = ("engine_version", "period", "capital_krw", "universe_as_of", "price_source")
-
-
 def _conditions(strategy: backtest.Strategy, source: PriceSource) -> dict[str, Any]:
     """시세를 받기 전에 정해지는 계산 조건 = guardrails.conditions() + 고른 종목 (구간은 마지막 하나, D136)."""
     cond = guardrails.conditions(strategy.market, None, engine_version=backtest.ENGINE_VERSION,
@@ -62,8 +57,17 @@ def _conditions(strategy: backtest.Strategy, source: PriceSource) -> dict[str, A
     }
 
 
-def _same(inputs: dict[str, Any], key: str) -> Any:
-    return inputs["prices"]["source"] if key == "price_source" else inputs[key]
+def current_key(market: str, price_source: str) -> str:
+    """지금 계산 조건의 conditions_key (시세 없이, guardrails 읽기만). 엔진 버전·구간·금액·종목 기준일·
+    시세 출처·환율 시리즈·체결 규칙·비용 표 지문이 모두 들어 있다 (KEY_FIELDS, L1e3)."""
+    return guardrails.conditions(market, None, engine_version=backtest.ENGINE_VERSION,
+                                 price_source=price_source)["conditions_key"]
+
+
+def same_conditions(inputs: dict[str, Any], price_source: str) -> bool:
+    """그 실행의 저장 조건 = 지금 조건인가 (conditions_key 하나 비교, L1e3). 키 없는 실행(v1 등) = 다름."""
+    key = inputs.get("conditions_key")
+    return key is not None and key == current_key(inputs["market"], price_source)
 
 
 def _compute(strategy: backtest.Strategy, c: dict[str, Any], source: PriceSource) -> tuple[dict, dict, dict]:
@@ -122,7 +126,7 @@ def _compute(strategy: backtest.Strategy, c: dict[str, Any], source: PriceSource
 
 
 def execute(conn: sqlite3.Connection, user_id: int, source: PriceSource) -> dict[str, Any]:
-    """새로 계산해 runs 1행 INSERT → Run. NoAgent / StrategyError / PriceError."""
+    """새로 계산해 runs 1행 INSERT → Run(same_conditions 포함). NoAgent / StrategyError / PriceError(CacheMismatch 포함)."""
     hv = conn.execute(
         "SELECT id, files FROM harness_versions WHERE user_id = ? ORDER BY version DESC LIMIT 1",
         (user_id,),
@@ -140,7 +144,7 @@ def execute(conn: sqlite3.Connection, user_id: int, source: PriceSource) -> dict
             (user_id, hv["id"], _dumps(inputs), _dumps(out["trades"]), _dumps(out["equity"]),
              _dumps(summ), utc_now()),
         )
-    return _get(conn, "r.id = ?", (cur.lastrowid,))
+    return _get(conn, "r.id = ?", (cur.lastrowid,), source.name)
 
 
 def execute_validation(
@@ -154,17 +158,15 @@ def execute_validation(
 ) -> int:
     """검증 실행 (D53): files(= 기준 files + 제안 변경)로 같은 경로를 돌려 kind='validation' 1행 → run id.
 
-    근거 실행과 SAME_CONDITIONS가 하나라도 다르거나, 근거에 conditions_key가 있는데 다르면
-    시세를 받기 전에 ConditionsChanged (INSERT 없음). StrategyError / PriceError / sqlite3.IntegrityError(제안당 1번, runs_one_validation).
+    근거 실행과 시장이 다르거나 conditions_key가 다르면(근거에 키가 없으면 = 다름, v1) 시세를 받기 전에
+    ConditionsChanged (INSERT 없음). 엔진 버전·기간·금액·종목 기준일·시세 출처는 키 안에 있다 (D53 → L1e3).
+    StrategyError / PriceError / sqlite3.IntegrityError(제안당 1번, runs_one_validation).
     """
     strategy = backtest.parse_strategy(files["strategy.yaml"])
     c = _conditions(strategy, source)
     if strategy.market != evidence_inputs["market"]:
         raise ConditionsChanged("market")
-    for key in SAME_CONDITIONS:
-        if c[key] != _same(evidence_inputs, key):
-            raise ConditionsChanged(key)
-    if "conditions_key" in evidence_inputs and c["conditions_key"] != evidence_inputs["conditions_key"]:
+    if c["conditions_key"] != evidence_inputs.get("conditions_key"):
         raise ConditionsChanged("conditions_key")
     inputs, out, summ = _compute(strategy, c, source)
     with conn:
@@ -180,14 +182,15 @@ def execute_validation(
     return cur.lastrowid
 
 
-def latest(conn: sqlite3.Connection, user_id: int) -> dict[str, Any] | None:
-    """사용자의 가장 최근 모의매매 실행 → Run, 없으면 None. 검증 실행은 안 본다 (D53)."""
-    return _get(conn, "r.user_id = ? AND r.kind = 'backtest' ORDER BY r.id DESC LIMIT 1", (user_id,))
+def latest(conn: sqlite3.Connection, user_id: int, price_source: str | None = None) -> dict[str, Any] | None:
+    """사용자의 가장 최근 모의매매 실행 → Run, 없으면 None. 검증 실행은 안 본다 (D53).
+    price_source(지금 시세 출처 이름)를 주면 Run에 same_conditions가 붙는다 (L1e3)."""
+    return _get(conn, "r.user_id = ? AND r.kind = 'backtest' ORDER BY r.id DESC LIMIT 1", (user_id,), price_source)
 
 
-def by_id(conn: sqlite3.Connection, user_id: int, run_id: int) -> dict[str, Any] | None:
-    """그 사용자의 그 모의매매 실행 → Run. 없거나 남의 것이거나 검증 실행이면 None (D39·D53)."""
-    return _get(conn, "r.id = ? AND r.user_id = ? AND r.kind = 'backtest'", (run_id, user_id))
+def by_id(conn: sqlite3.Connection, user_id: int, run_id: int, price_source: str | None = None) -> dict[str, Any] | None:
+    """그 사용자의 그 모의매매 실행 → Run. 없거나 남의 것이거나 검증 실행이면 None (D39·D53). price_source는 latest와 같다."""
+    return _get(conn, "r.id = ? AND r.user_id = ? AND r.kind = 'backtest'", (run_id, user_id), price_source)
 
 
 def equity_of(conn: sqlite3.Connection, user_id: int, run_id: int) -> list[list[Any]] | None:
@@ -199,7 +202,7 @@ def equity_of(conn: sqlite3.Connection, user_id: int, run_id: int) -> list[list[
     return None if row is None else json.loads(row["equity"])
 
 
-def _get(conn: sqlite3.Connection, where: str, params: tuple) -> dict[str, Any] | None:
+def _get(conn: sqlite3.Connection, where: str, params: tuple, price_source: str | None = None) -> dict[str, Any] | None:
     row = conn.execute(
         f"""
         SELECT r.id, r.inputs, r.trades, r.equity, r.summary, r.created_at, h.version AS harness_version
@@ -208,7 +211,7 @@ def _get(conn: sqlite3.Connection, where: str, params: tuple) -> dict[str, Any] 
         """,
         params,
     ).fetchone()
-    return None if row is None else to_run(row)
+    return None if row is None else to_run(row, price_source)
 
 
 def _fx_of(fx: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -218,14 +221,15 @@ def _fx_of(fx: dict[str, Any] | None) -> dict[str, Any] | None:
     return {k: fx[k] for k in ("source", "series", "first", "last")}
 
 
-def to_run(row: sqlite3.Row) -> dict[str, Any]:
-    """API 응답 Run. trades는 저장값 그대로, 순번 = 배열 인덱스 (D39). equity·시세 지문은 넣지 않는다."""
+def to_run(row: sqlite3.Row, price_source: str | None = None) -> dict[str, Any]:
+    """API 응답 Run. trades는 저장값 그대로, 순번 = 배열 인덱스 (D39). equity·시세 지문·conditions_key는 넣지 않는다.
+    price_source를 주면 same_conditions(지금 조건과 같은지, 불리언 하나)를 붙인다 (L1e3)."""
     inputs = json.loads(row["inputs"])
     trades = json.loads(row["trades"])
     summary = json.loads(row["summary"])
     stopped = {t["code"]: t["date"] for t in trades if t["action"] == "stop"}
     s = inputs["strategy"]
-    return {
+    run = {
         "id": row["id"],
         "created_at": row["created_at"],
         "harness_version": row["harness_version"],
@@ -248,3 +252,6 @@ def to_run(row: sqlite3.Row) -> dict[str, Any]:
         "price_source": inputs["prices"]["source"],
         "trades": trades,
     }
+    if price_source is not None:
+        run["same_conditions"] = same_conditions(inputs, price_source)
+    return run

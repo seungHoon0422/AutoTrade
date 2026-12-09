@@ -47,6 +47,8 @@ export const TEXT = {
   run: "돌려 보기",
   running: "시세를 받고 있어요",
   pricesFailed: "시세를 받지 못했어요.",
+  /** 저장해 둔 시세가 기록과 다름 (L1e3). 버튼 없음 */
+  pricesMismatch: "저장해 둔 시세가 맞지 않아 계산을 멈췄어요.",
   diagnosisLink: "진단 결과 보기",
 
   /** 되돌리기 (S6b) */

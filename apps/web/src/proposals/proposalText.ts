@@ -43,6 +43,8 @@ export const TEXT = {
   pricesFailed: "시세를 받지 못했어요.",
   validateFailed: "검증하지 못했어요.",
   conditionsChanged: "계산 조건이 바뀌어서 비교할 수 없어요.",
+  /** 저장해 둔 시세가 기록과 다름 (L1e3). 검증 버튼을 숨긴다 */
+  pricesMismatch: "저장해 둔 시세가 맞지 않아 계산을 멈췄어요.",
   approveFailed: "승인하지 못했어요.",
   /** 설정 이름 셋 모두 받침으로 끝나 "이" */
   approved: (label: string, value: string) => `승인했어요. 이제 ${label}이 ${value}예요.`,

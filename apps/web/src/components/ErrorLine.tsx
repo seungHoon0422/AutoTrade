@@ -3,8 +3,9 @@ import "./ErrorLine.css";
 
 interface ErrorLineProps {
   message: string;
-  retryLabel: string;
-  onRetry: () => void;
+  /** 둘 다 없으면 버튼 없는 줄 (다시 해도 안 풀리는 오류, L1e3) */
+  retryLabel?: string;
+  onRetry?: () => void;
   retrying?: boolean;
   className?: string;
 }
@@ -14,9 +15,11 @@ export default function ErrorLine({ message, retryLabel, onRetry, retrying = fal
   return (
     <p role="alert" className={className ? `error-line ${className}` : "error-line"}>
       <span>{message}</span>
-      <Button variant="text" onClick={onRetry} disabled={retrying}>
-        {retryLabel}
-      </Button>
+      {onRetry && retryLabel && (
+        <Button variant="text" onClick={onRetry} disabled={retrying}>
+          {retryLabel}
+        </Button>
+      )}
     </p>
   );
 }

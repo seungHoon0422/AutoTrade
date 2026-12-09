@@ -67,17 +67,10 @@ def test_validate_twice_409(client):
     assert _count("runs", "kind = 'validation'") == 1
 
 
-def test_validate_conditions_changed_409(client):
+def test_validate_conditions_changed_409(client, monkeypatch):
+    """근거 실행 뒤 엔진이 바뀌면 conditions_key가 달라져 409 (D53 → L1e3: 키 하나 비교)."""
     _, p = _proposal(client)
-    conn = db.connect()
-    try:
-        with conn:  # 근거 실행의 엔진 버전만 바꿔 조건이 달라진 상황 (테스트 DB에서만)
-            row = conn.execute("SELECT id, inputs FROM runs").fetchone()
-            inputs = json.loads(row["inputs"])
-            inputs["engine_version"] = "old"
-            conn.execute("UPDATE runs SET inputs = ? WHERE id = ?", (json.dumps(inputs), row["id"]))
-    finally:
-        conn.close()
+    monkeypatch.setattr(backtest, "ENGINE_VERSION", backtest.ENGINE_VERSION + 1)
     res = client.post(f"/api/proposals/{p['id']}/validate")
     assert res.status_code == 409 and res.json() == {"detail": "conditions_changed"}
     assert _count("runs", "kind = 'validation'") == 0
@@ -110,7 +103,7 @@ def test_validate_v1_evidence_409(client):
 
 
 def test_validate_conditions_key_only_differs_409(client):
-    """SAME_CONDITIONS 5개가 같아도 conditions_key(비용 표 등)가 다르면 409 (D144)."""
+    """다른 저장값이 같아도 conditions_key(비용 표 등)가 다르면 409 (D144·L1e3)."""
     _, p = _proposal(client)
     _set_evidence_inputs(lambda inputs: inputs.__setitem__("conditions_key", "sha256:" + "0" * 64))
     res = client.post(f"/api/proposals/{p['id']}/validate")

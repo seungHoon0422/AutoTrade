@@ -17,7 +17,12 @@ export const TEXT = {
   pricesFailed: "시세를 받지 못했어요.",
   /** 최근 결과의 규칙이 지금 규칙과 다를 때 (S6a 흐름 보완) */
   ruleChanged: "규칙이 바뀌었어요. 바뀐 규칙으로는 아직 돌리지 않았어요.",
+  /** 계산 조건만 다를 때(v1 포함), 둘 다 다를 때 (L1e.design 14절). 무엇이 바뀌었는지는 말하지 않는다 */
+  conditionsChanged: "계산 조건이 바뀌었어요. 바뀐 조건으로는 아직 돌리지 않았어요.",
+  bothChanged: "규칙과 계산 조건이 바뀌었어요. 바뀐 뒤로는 아직 돌리지 않았어요.",
   rerun: "돌려 보기",
+  /** 저장해 둔 시세가 기록과 다름 (L1e3). 다시 시도 버튼 없음 = 다시 해도 안 풀린다는 뜻 */
+  pricesMismatch: "저장해 둔 시세가 맞지 않아 계산을 멈췄어요.",
 
   ranSuffix: "에 돌렸어요",
   srUp: (won: string, pct: string) => `${won}, ${pct} 늘었어요`,
@@ -193,5 +198,27 @@ export function symbolLineOf(
   return TEXT.heldUntil(fmt(run.evaluated_on));
 }
 
-/** 들어오자마자 한 번 돌리는 주소. 지금 규칙으로 돌린 결과가 있으면 돌리지 않는다 (S8 흐름 다듬기) */
+export type Stale = "rule" | "conditions" | "both";
+
+/** 최근 결과가 지금과 무엇이 달라졌나 (L1e.design 15절 2). 모의매매 줄·홈 줄·?start=1 자동 실행이 모두 이것만 본다.
+ *  규칙 = 그 실행의 규칙 번호 ≠ 지금 번호, 계산 조건 = 서버가 준 same_conditions가 거짓. 같으면 null */
+export function staleOf(
+  run: { harness_version: number; same_conditions?: boolean },
+  agent: { version: number },
+): Stale | null {
+  const rule = run.harness_version !== agent.version;
+  const conditions = run.same_conditions !== true;
+  if (rule && conditions) return "both";
+  if (rule) return "rule";
+  return conditions ? "conditions" : null;
+}
+
+/** 모의매매 바뀜 줄 (이유 하나에 줄 하나) */
+export const STALE_LINE: Record<Stale, string> = {
+  rule: TEXT.ruleChanged,
+  conditions: TEXT.conditionsChanged,
+  both: TEXT.bothChanged,
+};
+
+/** 들어오자마자 한 번 돌리는 주소. 지금 규칙·계산 조건으로 돌린 결과가 있으면 돌리지 않는다 (S8 흐름 다듬기, L1e3) */
 export const RUN_NOW_PATH = "/simulation?start=1";
