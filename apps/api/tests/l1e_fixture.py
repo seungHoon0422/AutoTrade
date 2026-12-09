@@ -67,7 +67,7 @@ def insert(conn: sqlite3.Connection, user_id: int, market: str) -> int:
         raise SystemExit("하네스 버전이 없어요. 먼저 진단(onboarding)을 하세요.")
     source = FixturePrices()
     strat = strategy(market)
-    inputs, out, summ = runs._compute(strat, runs._conditions(strat, source), source)
+    inputs, out, summ = runs._compute(strat, runs._conditions(strat, source, "2025"), source)
     inputs["_fixture"] = "L1e2 가짜 픽스처 (tests/l1e_fixture.py). 실제 값 아님"
     with conn:
         cur = conn.execute(

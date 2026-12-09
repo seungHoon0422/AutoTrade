@@ -245,7 +245,7 @@ def test_cache_mismatch_run_503_own_detail(client, tmp_path):
     finally:
         app.dependency_overrides.clear()
     assert res.status_code == 503 and res.json() == {"detail": "prices_mismatch"}  # 경로·사유 없음
-    assert _q("SELECT COUNT(*) FROM runs")[0][0] == 1  # 새 행 0
+    assert _q("SELECT COUNT(*) FROM runs")[0][0] == 5  # 첫 실행 5개 해, 새 행 0 (L1e4)
     assert target.read_text(encoding="utf-8") == tampered  # 덮어쓰지 않는다
     after = sorted(p.name for p in prices.DEFAULT_CACHE_DIR.rglob("*.json")) \
         if prices.DEFAULT_CACHE_DIR.exists() else []

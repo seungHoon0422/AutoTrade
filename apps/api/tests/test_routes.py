@@ -180,7 +180,7 @@ def test_run_spec_numbers_and_repeat(client):
     assert again.status_code == 201
     assert again.json()["run"]["summary"] == run["summary"]
     assert again.json()["run"]["id"] > run["id"]  # 매번 새 행
-    assert _runs_count() == 2
+    assert _runs_count() == 10  # 실행 1번 = 5개 해 (L1e4)
 
 
 def _imports(path):

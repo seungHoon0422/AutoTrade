@@ -74,7 +74,7 @@ def test_inputs_v2_keys_us(client):
     inputs = _inputs(run["id"])
     c = guardrails.conditions("us", None, engine_version=2, price_source="fake")
     assert set(inputs) == {"engine_version", "period", "window", "capital_krw", "market", "universe_as_of",
-                           "strategy", "symbols", "fill", "quantity", "prices", "fx", "costs", "conditions_key"}
+                           "strategy", "symbols", "fill", "quantity", "prices", "fx", "costs", "conditions_key", "batch"}
     assert inputs["conditions_key"] == c["conditions_key"]
     assert inputs["window"] == c["window"] and inputs["period"] == {"start": c["window"]["start"],
                                                                    "end": c["window"]["end"]}
@@ -129,7 +129,10 @@ def test_fx_series_comes_from_guardrails(client):
     assert res.status_code == 201
     want = guardrails.conditions("us", None, engine_version=2, price_source="fake")["fx_source"]
     assert want in prices.FX_SERIES
-    assert _Recording.series == [(want, "2024-12-19", "2025-12-31")]  # 구간 시작 14일 전부터
+    # 구간 시작 14일 전부터, 해마다 (L1e4)
+    assert _Recording.series == [(want, "2020-12-21", "2021-12-31"), (want, "2021-12-20", "2022-12-31"),
+                                 (want, "2022-12-19", "2023-12-31"), (want, "2023-12-19", "2024-12-31"),
+                                 (want, "2024-12-19", "2025-12-31")]
     assert _inputs(res.json()["run"]["id"])["fx"]["series"] == want
 
 

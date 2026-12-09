@@ -80,7 +80,8 @@ def _set_evidence_inputs(change):
     conn = db.connect()
     try:
         with conn:  # 테스트 DB에서만
-            row = conn.execute("SELECT id, inputs FROM runs").fetchone()
+            # 근거 = 마지막 구간(2025) 행 (L1e4, D150)
+            row = conn.execute("SELECT id, inputs FROM runs WHERE kind = 'backtest' ORDER BY id DESC").fetchone()
             inputs = json.loads(row["inputs"])
             change(inputs)
             conn.execute("UPDATE runs SET inputs = ? WHERE id = ?", (json.dumps(inputs), row["id"]))

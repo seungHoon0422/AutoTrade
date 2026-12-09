@@ -305,27 +305,32 @@ class FakePrices:
         return out
 
     def bars(self, market: str, codes: list[str], start: str, end: str) -> dict[str, list[DayBar]]:
-        """가짜 시가 = 픽스처 전날 종가(첫날은 그날 종가). 실제 값 아님. fake_prices.json(S3a 정답)은 그대로 둔다."""
+        """가짜 시가 = 픽스처 전날 종가(첫날은 그날 종가). 실제 값 아님. fake_prices.json(S3a 정답)은 그대로 둔다.
+        해마다 묶음(맨 위 = 2025, years = 2021~2024, D155)에서 [start, end]에 날짜가 있는 것만 쓴다."""
         data = json.loads(self.fixture_path.read_text(encoding="utf-8"))
-        table = data["closes"].get(market, {})
-        out: dict[str, list[DayBar]] = {}
-        for code in codes:
-            if code not in table:
-                raise PriceError(f"{code}: 가짜 픽스처에 없음")
-            closes = [float(p) for p in table[code]]
-            opens = closes[:1] + closes[:-1]
-            out[code] = [
-                (d, o, c) for d, o, c in zip(data["dates"], opens, closes) if start <= d <= end
-            ]
+        sets = [(data["dates"], data["closes"].get(market, {}))]
+        sets += [(y[market]["dates"], y[market]["closes"]) for y in data.get("years", {}).values() if market in y]
+        out: dict[str, list[DayBar]] = {code: [] for code in codes}
+        for dates, table in sorted(sets, key=lambda st: st[0][0]):
+            if not any(start <= d <= end for d in dates):
+                continue
+            for code in codes:
+                if code not in table:
+                    raise PriceError(f"{code}: 가짜 픽스처에 없음")
+                closes = [float(p) for p in table[code]]
+                opens = closes[:1] + closes[:-1]
+                out[code] += [(d, o, c) for d, o, c in zip(dates, opens, closes) if start <= d <= end]
         return out
 
     def fx(self, series: str, start: str, end: str) -> list[FxBar]:
-        """가짜 환율 (fixtures/fake_fx.json의 USD/KRW). 실제 값 아님. 시리즈가 FX_SERIES에 있으면 어느 것이든 같은 값 (D140)."""
+        """가짜 환율 (fixtures/fake_fx.json의 USD/KRW, 맨 위 = 2025 + years). 실제 값 아님.
+        시리즈가 FX_SERIES에 있으면 어느 것이든 같은 값 (D140)."""
         if series not in FX_SERIES:
             raise PriceError(f"{series}: 받지 않는 환율 시리즈")
         data = json.loads(self.fx_path.read_text(encoding="utf-8"))
-        rates = data["rates"]["USD/KRW"]
-        return [(d, float(r)) for d, r in zip(data["dates"], rates) if start <= d <= end]
+        sets = [data] + list(data.get("years", {}).values())
+        rows = [(d, float(r)) for st in sets for d, r in zip(st["dates"], st["rates"]["USD/KRW"])]
+        return sorted((d, r) for d, r in rows if start <= d <= end)
 
 
 def price_source() -> PriceSource:

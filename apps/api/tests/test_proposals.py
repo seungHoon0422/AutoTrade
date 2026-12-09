@@ -87,7 +87,8 @@ def test_no_proposal_when_prices_differ(client, tmp_path):
 
     def source():
         calls.append(1)
-        return prices.FakePrices() if len(calls) == 1 else prices.FakePrices(path)
+        # 실행 = 5개 해 (L1e4)는 원래 시세, 그 뒤(제안 때 다시 읽기)는 바뀐 시세
+        return prices.FakePrices() if len(calls) <= 5 else prices.FakePrices(path)
 
     class Switch:
         name = "fake"
@@ -103,7 +104,7 @@ def test_no_proposal_when_prices_differ(client, tmp_path):
         assert client.post("/api/runs").status_code == 201
     finally:
         app.dependency_overrides.clear()
-    assert _count("runs") == 1 and _count("proposals") == 0
+    assert _count("runs") == 5 and _count("proposals") == 0  # 5개 해 (L1e4)
 
 
 def test_v1_run_makes_no_proposal_without_price_calls(client):
