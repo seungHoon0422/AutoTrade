@@ -5,7 +5,8 @@
 - 거르기(D94): ① 목록에 없는 코드(KONEX 등)와 목록 종류가 ETF·ETN(토스 목록은 ETF도 담음, S11f) ② 국내 우선주(코드 6번째 글자 ≠ 0)
   ③ 국내 이름에 "스팩" ④ 거래량 0
   → 앞 20행, 순위 다시 1~20. 우리가 고르는 기준(유의 종목 빼기 등)은 만들지 않는다(D93).
-- 캐시(D98): 메모리만, 키 (출처, 키 주인, market, sort), 30초, 같은 키 동시 요청은 한 번. 실패하면 직전 값 + stale, 없으면 unavailable.
+- 캐시(D98·D121): 메모리만, 키 (출처, 키 주인, market, sort), 장 열림 10초(시가총액 탭 30초)·닫힘 다음 상태 바뀔 때까지
+  (최대 1시간)·장 상태 모름 30초, 같은 키 동시 요청은 한 번. 실패하면 직전 값 + stale, 없으면 unavailable.
   키가 없으면 not_connected(외부 호출 0). 시세 원본을 파일에 쌓지 않는다(D92 본인용). 시가총액 후보 목록만 하루 1번 파일.
 - 가짜 모드(D99): 가짜 공급자가 fixtures/fake_stocks.json "board"에서 순위를 계산 → 같은 조립 코드를 탄다.
   정렬: 값 큰 순(하락률은 작은 순), 같으면 코드 오름차순. 상승률 탭은 오른 종목만, 하락률 탭은 내린 종목만.
@@ -13,6 +14,10 @@
 - 미국 탭(S11f): 같은 순위 기능 marketCountry=US. 거래대금 통화는 공급자가 판정(amount_currency, 토스는 원화 환산).
   장 상태(session)를 같이 낸다(표 위 기준 시각 옆).
 - 상장주식수로 줄 세우는 곳은 cap_order() 한 함수뿐(D100). 표시용이라 판단에 안 들어간다(D72·D90). 읽기만.
+- 등락률(D134): 순위 응답의 기준가(국내 = NXT 포함 전날 마지막 체결가, 미국도 일부 종목 종가와 0.01 다름)가 아니라
+  **전날 정규장 종가** 대비. 종가는 상세 머리와 같은 함수(stocks.prev_close: 완성 일봉 파일 캐시 → 없으면 recent_daily 1회),
+  그날 메모리. 못 받은 행 = null(순위 값을 섞지 않음) + 응답 pending. 받기는 배경 1줄(키 주인·시장당 순차),
+  요청은 3초까지만 기다린다. 순서는 순위 그대로(순위 뜻 = 토스 기준). 국내·미국 같은 규칙.
 """
 from __future__ import annotations
 
@@ -31,7 +36,8 @@ from zoneinfo import ZoneInfo
 from . import chart, stocks
 from .listing import Listed, ListingSource, Market, find
 from .providers.base import (
-    DailyFeed, NotConnected, ProviderError, QuoteFeed, RankingFeed, Ref, StockInfoFeed, Unsupported,
+    OPEN_PHASES, DailyFeed, NotConnected, ProviderError, QuoteFeed, RankingFeed, RateLimited, Ref, StockInfoFeed,
+    Unsupported,
 )
 from .providers.config import DATA_DIR
 from .providers.registry import Registry
@@ -41,10 +47,14 @@ log = logging.getLogger(__name__)
 SORTS = ("amount", "volume", "gainers", "losers", "cap")
 TZ = {"kr": ZoneInfo("Asia/Seoul"), "us": ZoneInfo("America/New_York")}
 ROWS = 20
-TTL_S = 30.0
+TTL_S = 30.0  # 장 상태를 모를 때 (D98)
+OPEN_TTL_S = 10.0  # 장 열림 (D121)
+CAP_TTL_S = 30.0  # 시가총액 탭 장 열림: 행마다 일봉 호출이라 짧게 못 줄임 (D121)
 CAP_CANDIDATES = 100
 CAP_DAYS = 10  # 시가총액 탭 행마다 최근 일봉(전날 종가·오늘 거래량)
 PREVIEW_MONTHS = 3
+PREV_WAIT_S = 3.0  # 표 요청이 전날 종가 받기를 기다리는 최대 시간 (D134)
+PREV_RETRY_S = 60.0  # 전날 종가 받기 실패 뒤 다시 안 부름(429는 Retry-After만큼)
 
 _now: Callable[[], float] = time.monotonic  # 테스트가 바꿔 끼운다
 
@@ -53,6 +63,7 @@ _now: Callable[[], float] = time.monotonic  # 테스트가 바꿔 끼운다
 class _Entry:
     at: float
     data: dict[str, Any]
+    ttl: float = TTL_S
 
 
 Key = tuple[str, str, str, str]  # (출처, 키 주인, 시장, 정렬)
@@ -62,11 +73,23 @@ _GUARD = threading.Lock()
 _MASTERS: dict[tuple[str, str, str], dict[str, Any]] = {}  # 파일을 안 쓰는 모드(가짜)의 후보 목록
 
 
+PrevKey = tuple[str, str, str, date, str]  # (출처, 키 주인, 시장, 오늘, 코드)
+_PREV: dict[PrevKey, Decimal | None] = {}  # 전날 정규장 종가, 그날 메모리 (D134). None = 전날 봉 없음
+_PREV_FAIL: dict[PrevKey, float] = {}  # 실패 뒤 다시 부를 수 있는 시각(_now)
+_PREV_TODO: dict[tuple[str, str, str], list[tuple[date, str]]] = {}  # (출처, 키 주인, 시장) → 받을 것
+_PREV_RUN: set[tuple[str, str, str]] = set()
+_PREV_COND = threading.Condition()
+
+
 def clear_cache() -> None:
     with _GUARD:
         _CACHE.clear()
         _LOCKS.clear()
         _MASTERS.clear()
+    with _PREV_COND:
+        _PREV.clear()
+        _PREV_FAIL.clear()
+        _PREV_TODO.clear()
 
 
 def _lock(key: Key) -> threading.Lock:
@@ -121,7 +144,7 @@ def _top(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _shell(state: str, market: str, sort: str) -> dict[str, Any]:
-    return {"state": state, "market": market, "sort": sort, "as_of": None, "stale": False,
+    return {"state": state, "market": market, "sort": sort, "as_of": None, "stale": False, "pending": False,
             "currency": stocks.CURRENCY[market], "amount_currency": stocks.CURRENCY[market],
             "decimals": stocks.DECIMALS[market], "session": None, "rows": []}
 
@@ -261,7 +284,103 @@ def _cap(registry: Registry, src: str, listing: ListingSource, market: str) -> d
             "amount_currency": amount_currency, "rows": _top(rows)}
 
 
+# ---- 전날 정규장 종가 (D134) ---------------------------------------------------------
+
+def _spawn(fn: Callable[[], None]) -> None:
+    threading.Thread(target=fn, name="board-prev", daemon=True).start()
+
+
+def _prev_worker(registry: Registry, src: str, market: str, wkey: tuple[str, str, str]) -> None:
+    """받을 것을 하나씩 순서대로(일봉 그룹 한도, D119). 다 받으면 끝."""
+    while True:
+        with _PREV_COND:
+            todo = _PREV_TODO.get(wkey)
+            if not todo:
+                _PREV_RUN.discard(wkey)
+                _PREV_COND.notify_all()
+                return
+            day, code = todo.pop(0)
+        key = (*wkey, day, code)
+        try:
+            close = stocks.prev_close(registry, src, Ref(market, code), day)  # type: ignore[arg-type]
+        except Exception as e:  # ProviderError 포함: 그 행만 null, 잠시 뒤 다시
+            hold = min(e.retry_after, PREV_RETRY_S) if isinstance(e, RateLimited) else PREV_RETRY_S
+            log.info("board prev close unavailable %s/%s: %s", market, code, e)
+            with _PREV_COND:
+                _PREV_FAIL[key] = _now() + hold
+                _PREV_COND.notify_all()
+            continue
+        with _PREV_COND:
+            _PREV[key] = close
+            _PREV_FAIL.pop(key, None)
+            _PREV_COND.notify_all()
+
+
+def _prevs(registry: Registry, src: str, market: str, codes: list[str], day: date,
+           wait: float = PREV_WAIT_S) -> dict[str, Decimal | None]:
+    """codes의 전날 정규장 종가(받은 것만). 없는 코드만 배경에서 1번씩, 이미 있으면 외부 호출 0. wait초까지 기다린다."""
+    wkey = (src, registry.owner(src), market)
+
+    def waiting(key: PrevKey) -> bool:
+        failed = _PREV_FAIL.get(key)
+        return key not in _PREV and (failed is None or failed <= _now())
+
+    start = False
+    with _PREV_COND:
+        for old in [k for k in _PREV if k[3] != day]:  # 지난 날 값은 버린다
+            del _PREV[old]
+        for old in [k for k in _PREV_FAIL if k[3] != day]:
+            del _PREV_FAIL[old]
+        todo = _PREV_TODO.setdefault(wkey, [])
+        for code in codes:
+            if waiting((*wkey, day, code)) and (day, code) not in todo:
+                todo.append((day, code))
+        if todo and wkey not in _PREV_RUN:
+            _PREV_RUN.add(wkey)
+            start = True
+    if start:
+        _spawn(lambda: _prev_worker(registry, src, market, wkey))
+    deadline = time.monotonic() + wait
+    with _PREV_COND:
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0 or not any(waiting((*wkey, day, c)) for c in codes):
+                break
+            _PREV_COND.wait(left)
+        return {c: _PREV[(*wkey, day, c)] for c in codes if (*wkey, day, c) in _PREV}
+
+
+def _rebase(registry: Registry, src: str, market: str, data: dict[str, Any]) -> dict[str, Any]:
+    """행 등락률 = 전날 정규장 종가 대비(상세 머리와 같은 식 chart.diff). 못 받은 행 null + pending. 순서 그대로."""
+    if data["state"] != "ok" or not data["rows"]:
+        return data
+    day = stocks.today_of(registry, market, stocks.session(registry, src, market))
+    prevs = _prevs(registry, src, market, [r["code"] for r in data["rows"]], day)
+    dec = stocks.DECIMALS[market]
+    rows = []
+    for r in data["rows"]:
+        p = prevs.get(r["code"])
+        pct = None if p is None else chart.diff(dec, chart.round_price(dec, p), r["price"])[1]
+        rows.append({**r, "change_pct": pct})
+    return {**data, "rows": rows, "pending": any(r["code"] not in prevs for r in data["rows"])}
+
+
+def _out(registry: Registry, src: str, market: str, data: dict[str, Any]) -> dict[str, Any]:
+    return {**_rebase(registry, src, market, data), "session": stocks.session_json(registry, src, market)}
+
+
 # ---- 화면 하나 -------------------------------------------------------------------
+
+def ttl_for(registry: Registry, src: str, market: str, sort: str) -> float:
+    """D121: 장 열림 10초(시가총액 30초), 닫힘 = 다음 상태 바뀔 때까지(최대 1시간), 장 상태 모름 30초.
+    프론트가 장 밖에 잘못 불러도 외부 호출이 늘지 않게(D120 두 번째 자리)."""
+    s = stocks.session(registry, src, market)
+    if s is None:
+        return TTL_S
+    if s.phase in OPEN_PHASES:
+        return CAP_TTL_S if sort == "cap" else OPEN_TTL_S
+    return stocks.until(registry, s.next_change)
+
 
 def view(listing: ListingSource, registry: Registry, market: Market, sort: str) -> dict[str, Any]:
     """GET /api/board. 늘 dict (state ok·not_connected·unavailable). 순위를 주는 곳이 없거나(fdr) 키가 없으면
@@ -273,8 +392,8 @@ def view(listing: ListingSource, registry: Registry, market: Market, sort: str) 
     key = (src, registry.owner(src), market, sort)
     with _lock(key):
         entry = _CACHE.get(key)
-        if entry and _now() - entry.at < TTL_S:
-            return {**entry.data, "session": stocks.session_json(registry, src, market)}
+        if entry and _now() - entry.at < entry.ttl:
+            return _out(registry, src, market, entry.data)
         try:
             if sort == "cap":
                 data = _cap(registry, src, listing, market)
@@ -283,10 +402,10 @@ def view(listing: ListingSource, registry: Registry, market: Market, sort: str) 
         except Exception as e:  # ProviderError·목록 없음 등 → 직전 값 또는 unavailable
             log.info("board unavailable %s/%s: %s", market, sort, e)
             if entry:
-                return {**entry.data, "stale": True, "session": stocks.session_json(registry, src, market)}
+                return _out(registry, src, market, {**entry.data, "stale": True})
             return _shell("unavailable", market, sort)
-        _CACHE[key] = _Entry(_now(), data)
-        return {**data, "session": stocks.session_json(registry, src, market)}
+        _CACHE[key] = _Entry(_now(), data, ttl_for(registry, src, market, sort))
+        return _out(registry, src, market, data)
 
 
 def _cached_rows(market: str) -> list[tuple[dict[str, Any], dict[str, Any]]]:
@@ -297,18 +416,26 @@ def _cached_rows(market: str) -> list[tuple[dict[str, Any], dict[str, Any]]]:
 
 
 def preview(listing: ListingSource, registry: Registry, market: Market, code: str) -> dict[str, Any] | None:
-    """미리보기 (D101): 지금 표 캐시 행에 있는 코드만(아니면 None, 외부 호출 0). 상세와 같은 일봉 출처, 마지막 봉 − 3개월."""
+    """미리보기 (D101·D123): 부를 때마다 지금 표 캐시 행에 있는 코드만(아니면 None, 외부 호출 0).
+    값은 상세 머리와 같은 함수·캐시: 지금 가격 패널(live), 일봉(파일 캐시 + 오늘 봉), 52주(chart.w52), 발행주식수(그날 캐시),
+    거래대금(D102 표 캐시). 봉 = 마지막 봉 − 3개월."""
     if not any(r["code"] == code for _, r in _cached_rows(market)):
         return None
     listed = find(listing, market, code)
     if listed is None:
         return None
-    daily = stocks.daily(registry, listed)
+    daily = stocks.daily(registry, listed, with_today=True)
     if not daily:
         return None
+    live = stocks.live(registry, stocks.ref(listed))
+    bar = (live.get("data") or {}).get("bar") if live["state"] == "ok" else None
     start = chart.range_start(daily[-1][0], PREVIEW_MONTHS)
-    return {"code": code, "name": listed["name"], "decimals": stocks.DECIMALS[market],
-            "bars": [[b[0], b[1], b[2], b[3], b[4]] for b in daily if b[0] >= start]}
+    return {"code": code, "name": listed["name"], "decimals": stocks.DECIMALS[market], "currency": stocks.CURRENCY[market],
+            "bars": [[b[0], b[1], b[2], b[3], b[4]] for b in daily if b[0] >= start],
+            "w52": chart.w52(daily),
+            "shares": stocks.shares_of(listing, registry, listed),
+            "amount": amount_for(market, code, bar["date"] if bar else daily[-1][0]),
+            "live": live}
 
 
 def local_date(as_of: str | None, market: str) -> str | None:

@@ -122,15 +122,19 @@ def _ohlcv(bar: Candle) -> dict[str, Any]:
     return {"date": bar[0], "open": bar[1], "high": bar[2], "low": bar[3], "close": bar[4], "volume": bar[5]}
 
 
+def w52(daily: list[Candle]) -> dict[str, Any]:
+    """52주 최고·최저 (D81): 마지막 봉에서 12개월, 고가·저가 기준, 같으면 이른 날짜. 상세 머리·미리보기가 같이 쓴다(D123)."""
+    last = daily[-1]
+    high, low = _extremes([b for b in daily if b[0] >= range_start(last[0], 12)])
+    return {"high": {"date": high[0], "price": high[2]}, "low": {"date": low[0], "price": low[3]}}
+
+
 def view(decimals: int, daily: list[Candle], rng: str, interval: str) -> dict[str, Any]:
     """종목·지수 화면의 숫자 부분. daily는 오름차순 일봉 1개 이상(candles()를 거친 값)."""
     dec = decimals
     last = daily[-1]
     prev = daily[-2] if len(daily) > 1 else None
     change, pct = diff(dec, prev[4], last[4]) if prev else (None, None)
-
-    w52 = [b for b in daily if b[0] >= range_start(last[0], 12)]
-    w52_high, w52_low = _extremes(w52)
 
     start = range_start(last[0], RANGE_MONTHS[rng])
     period = [b for b in daily if b[0] >= start]
@@ -153,8 +157,7 @@ def view(decimals: int, daily: list[Candle], rng: str, interval: str) -> dict[st
         "prev": _close(prev) if prev else None,
         "change": change,
         "change_pct": pct,
-        "w52": {"high": {"date": w52_high[0], "price": w52_high[2]},
-                "low": {"date": w52_low[0], "price": w52_low[3]}},
+        "w52": w52(daily),
         "chart": {
             "range": rng,
             "interval": interval,
@@ -166,6 +169,8 @@ def view(decimals: int, daily: list[Candle], rng: str, interval: str) -> dict[st
             "low": {"date": p_low[0], "price": p_low[3]},
             "change": p_change,
             "change_pct": p_pct,
+            # 묶음(일·주·월 끝 봉)에 들어간 마지막 일봉 (D122 chart.today. 분봉 today 불리언과 겹쳐 이름 today_bar): 프론트 mergeLive가 지금 값으로 끝 묶음을 고칠 때 뺄 몫
+            "today_bar": list(last),
         },
         "days": days,
     }

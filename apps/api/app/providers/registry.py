@@ -98,6 +98,13 @@ class Registry:
         self._recent[key] = (time.monotonic(), bars)
         return name, bars
 
+    def fresh_daily(self, ref: Ref) -> tuple[str, list[Ohlcv] | None]:
+        """완성 일봉 파일 캐시가 신선하면 그 봉(외부 호출 0), 아니면 None. 가짜 모드(파일 없음)도 None (D134)."""
+        name, _ = self.get(DailyFeed, ref.scope)
+        if self.daily_cache is None:
+            return name, None
+        return name, self.daily_cache.peek(name, ref)
+
     def display_daily(self, ref: Ref, with_today: bool = False) -> tuple[str, list[Ohlcv]]:
         """표시용 일봉(오름차순). 파일 캐시가 있으면 거친다(완성 봉만, 가짜 모드는 없음).
         with_today: 현재가를 주는 출처면 캐시 뒤에 오늘 봉(진행 중 포함)을 메모리에서 붙인다(S11c). 실패하면 완성 봉까지만."""
@@ -130,7 +137,7 @@ def _build(key: tuple[Any, ...]) -> Registry:
     if key[0] == "fake":
         from .fake import FakeProvider
 
-        fake = FakeProvider()
+        fake = FakeProvider(session=key[1])
         return Registry({"fake": fake}, "fake", routes={}, now=fake.now)
     if _DAILY_CACHE is None:
         _DAILY_CACHE = DailyFileCache()
@@ -143,7 +150,7 @@ def _build(key: tuple[Any, ...]) -> Registry:
 def get_registry() -> Registry:
     """요청마다 설정을 읽는다(키를 넣거나 빼면 다음 요청부터). 같은 설정이면 같은 객체(토큰·한도를 메모리에 둔다)."""
     if config.fake_mode():
-        key: tuple[Any, ...] = ("fake",)
+        key: tuple[Any, ...] = ("fake", config.fake_session())
     else:
         primary = config.market_data_provider()
         if primary == "toss":
@@ -161,7 +168,9 @@ def get_registry() -> Registry:
 
 
 def check_config() -> None:
-    """앱 시작 때 한 번: 모르는 공급자·허용 밖 주소면 ConfigError로 시작을 막는다 (D111·D114). 외부 호출 0."""
+    """앱 시작 때 한 번: 모르는 공급자·허용 밖 주소·가짜 아닌 모드의 가짜 장 중 스위치면 ConfigError로 시작을 막는다
+    (D111·D114·D127). 외부 호출 0."""
+    config.fake_session()
     get_registry()
 
 

@@ -3,6 +3,7 @@
 - 허용 경로 = Route(method, 경로 템플릿, 한도 그룹) 목록. 밖이면 네트워크 전에 실패(프로그래머 오류).
   경로 인자는 `^[0-9A-Za-z._-]{1,12}$`만(외부 호출 대상은 목록을 거친 코드만, D76).
 - 한도: 그룹별 최소 간격(1 ÷ 문서 한도 × 0.8). 처음에 몰아 쓰지 않는다(버킷 용량 1: 시작 직후 1초 몰림으로 429가 났음).
+  공급자가 edge(매 초의 소수 구간)를 주면 그 구간엔 보내지 않고 끝까지 기다린다(토스: 초가 바뀐 직후 429, D130).
   429면 Retry-After(없으면 0.5·1초 백오프)만큼 그 그룹을 멈추고, 기다림이 3초 이하면 같은 요청을 최대 2회 다시 → 그래도면 RateLimited.
   serial 그룹(차트처럼 여러 페이지를 받는 것)은 요청 하나씩 순서대로.
 - timeout 8초. GET만 네트워크 오류·502/503/504에 0.5초 뒤 1회 재시도 → 그래도 실패면 Unavailable.
@@ -48,12 +49,16 @@ class ForbiddenRoute(AssertionError):
 
 
 class _Bucket:
-    """그룹 하나의 최소 간격(용량 1 토큰 버킷). 429면 Retry-After까지 막힘."""
+    """그룹 하나의 최소 간격(용량 1 토큰 버킷). 429면 Retry-After까지 막힘.
+    edge = (시작, 끝) 벽시계 초의 소수 구간: 그 안이면 끝까지 기다렸다 보낸다(상대 한도 창이 바뀌는 순간 피하기, D130)."""
 
-    def __init__(self, rate: float, sleep: Callable[[float], None], serial: bool = False) -> None:
+    def __init__(self, rate: float, sleep: Callable[[float], None], serial: bool = False,
+                 edge: tuple[float, float] | None = None, wall: Callable[[], float] = time.time) -> None:
         self.rate = rate
         self.tokens = 1.0
         self.sleep = sleep
+        self.edge = edge
+        self.wall = wall
         self.at = time.monotonic()
         self.blocked_until = 0.0
         self.lock = threading.Lock()
@@ -77,11 +82,25 @@ class _Bucket:
                 self.sleep((1 - self.tokens) / self.rate)
                 self.tokens = 1.0
                 self.at = time.monotonic()
+            wait = edge_wait(self.edge, self.wall())
+            if wait > 0:
+                self.sleep(wait)
+                self.at = time.monotonic()
             self.tokens -= 1
 
     def block(self, seconds: float) -> None:
         with self.lock:
             self.blocked_until = max(self.blocked_until, time.monotonic() + seconds)
+
+
+def edge_wait(edge: tuple[float, float] | None, wall: float) -> float:
+    """벽시계 wall(초)이 매 초의 edge 구간(시작 > 끝이면 초를 넘어 감싸는 구간) 안이면 끝까지 남은 초, 밖이면 0."""
+    if edge is None:
+        return 0.0
+    start, end = edge
+    frac = wall % 1.0
+    inside = start <= frac < end if start <= end else (frac >= start or frac < end)
+    return (end - frac) % 1.0 if inside else 0.0
 
 
 def _body(res: httpx.Response) -> Any:
@@ -111,9 +130,10 @@ def _request_id(body: Any) -> str | None:
 class ProviderHttp:
     def __init__(self, base_url: str, auth: Auth, routes: Sequence[Route], rates: Mapping[str, float],
                  errors: ErrorMap, timeout_s: float = 8.0, transport: httpx.BaseTransport | None = None,
-                 sleep: Callable[[float], None] = time.sleep, serial: Sequence[str] = ()) -> None:
+                 sleep: Callable[[float], None] = time.sleep, serial: Sequence[str] = (),
+                 edge: tuple[float, float] | None = None, wall: Callable[[], float] = time.time) -> None:
         self._routes = {(r.method, r.template): r for r in routes}
-        self._buckets = {g: _Bucket(rate, sleep, g in serial) for g, rate in rates.items()}
+        self._buckets = {g: _Bucket(rate, sleep, g in serial, edge, wall) for g, rate in rates.items()}
         missing = {r.group for r in routes} - set(self._buckets)
         if missing:
             raise ValueError(f"rates missing for {sorted(missing)}")
@@ -204,7 +224,13 @@ class ProviderHttp:
 
     def _fail(self, template: str, res: httpx.Response, body: Any, bucket: _Bucket,
               backoff: float = 1.0) -> ProviderError:
-        log.warning("provider %s failed: %s request=%s", template, res.status_code, _request_id(body))
+        if res.status_code == 429:  # 한도 헤더를 같이 남겨 원인(우리 간격 vs 상대 쪽)을 가린다 (D130)
+            h = res.headers
+            log.warning("provider %s failed: 429 request=%s code=%s remaining=%s/%s retry_after=%s", template,
+                        _request_id(body), error_code(body), h.get("x-ratelimit-remaining"), h.get("x-ratelimit-limit"),
+                        h.get("Retry-After"))
+        else:
+            log.warning("provider %s failed: %s request=%s", template, res.status_code, _request_id(body))
         if res.status_code == 429:
             wait = dec(res.headers.get("Retry-After"))
             seconds = float(wait) if wait is not None and wait > 0 else backoff

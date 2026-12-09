@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app import board, listing, stocks
+from app import board, listing, sectors, stocks
 from app.providers import config, registry
 
 
@@ -17,6 +17,7 @@ def _no_user_env(tmp_path, monkeypatch):
     registry.reset()
     stocks.clear_cache()
     board.clear_cache()
+    sectors.clear()
     yield
     registry.reset()
     stocks.clear_cache()

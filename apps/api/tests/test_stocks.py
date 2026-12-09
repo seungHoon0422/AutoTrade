@@ -804,10 +804,11 @@ PY_FILES = sorted(APP_DIR.rglob("*.py"))
 PROVIDERS_DIR = APP_DIR / "providers"
 DECISION_FILES = [APP_DIR / f for f in ("backtest.py", "runs.py", "proposer.py", "proposals.py", "versions.py")]
 DECISION_FILES += sorted((APP_DIR / "guardrails").glob("*.py"))
-DISPLAY = {"listing", "stocks", "chart", "market", "board", "providers"}  # 표시 모듈 (D90·D100·D115), providers = 패키지 전체
+DISPLAY = {"listing", "stocks", "chart", "market", "board", "providers", "sectors"}  # 표시 모듈 (D90·D100·D115·D128), providers = 패키지 전체
 DISPLAY_WORDS = ("QuoteSource", "FdrQuotes", "FakeQuotes", "quote_source", "Instrument", "Candle",
                  "TossClient", "toss_client", "board_source",
-                 "Registry", "get_registry", "QuoteFeed", "DailyFeed", "Ohlcv", "ProviderHttp")  # D115 추가
+                 "Registry", "get_registry", "QuoteFeed", "DailyFeed", "Ohlcv", "ProviderHttp",  # D115 추가
+                 "DepthFeed", "ActivityFeed", "SectorFeed")  # D128 추가
 
 
 def _in_providers(path):
@@ -831,7 +832,7 @@ def test_fdr_only_in_prices_and_fdr_provider():
 def test_decision_code_does_not_see_display_quotes():
     for path in DECISION_FILES:
         names = _imports(path)
-        assert not [n for n in names if re.search(r"\b(listing|stocks|chart|market|board|toss|providers)\b", n)], \
+        assert not [n for n in names if re.search(r"\b(listing|stocks|chart|market|board|toss|providers|sectors)\b", n)], \
             path.name
         text = path.read_text("utf-8")
         assert not [w for w in DISPLAY_WORDS if w in text], path.name

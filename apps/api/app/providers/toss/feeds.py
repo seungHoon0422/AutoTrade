@@ -11,9 +11,10 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
 from ..base import (
-    DailyFeed, FlowDay, FxFeed, FxRate, InvestorFlowFeed, LimitsFeed, ListingFeed, Market, MinuteFeed, NotConnected,
-    Notice, Ohlcv, PriceLimits, Quote, QuoteFeed, Ranking, RankingFeed, RankingRow, Ref, Session, SessionFeed,
-    StockBrief, StockInfo, StockInfoFeed, Unavailable, Unsupported, aware, day_of, dec, need_dec, to_int,
+    ActivityFeed, Book, CreditDay, CreditSide, DailyFeed, DepthFeed, FlowDay, FxFeed, FxRate, InvestorFlowFeed, LendingDay,
+    Level, LimitsFeed, ListingFeed, Market, MinuteFeed, NotConnected, Notice, Ohlcv, PriceLimits, ProgramDay, Quote,
+    QuoteFeed, Ranking, RankingFeed, RankingRow, Ref, Sector, SectorFeed, SectorMember, Session, SessionFeed, ShortDay,
+    StockBrief, StockInfo, StockInfoFeed, Tick, Unavailable, Unsupported, aware, day_of, dec, need_dec, to_int,
 )
 from ..http import ProviderHttp
 from . import client as c
@@ -340,15 +341,120 @@ class TossFeeds:
             raise Unavailable("shape: validFrom")
         return FxRate(pair, need_dec(inner.get("midRate"), "midRate"), valid)
 
+    # ---- ActivityFeed (S12f, D125) ----------------------------------------------------
+    def _records(self, template: str, ref: Ref, count: int) -> list[tuple[date, dict[str, Any]]]:
+        """국내만(미국은 부르기 전에 Unsupported, 외부 호출 0). nextUntil로 count까지. (날짜, 기록) 최신 먼저."""
+        if ref.scope != "kr":
+            raise Unsupported(ref.scope)
+        out: list[tuple[date, dict[str, Any]]] = []
+        until: str | None = None
+        while len(out) < count:
+            params = {"count": str(min(100, count - len(out)))}
+            if until:
+                params["until"] = until
+            inner = _result(self._get(template, {"symbol": c.to_symbol(ref)}, params), dict)
+            records = _rows(inner.get("records"))
+            for r in records:
+                day = day_of(r.get("date"))
+                if day is None:
+                    raise Unavailable("shape: date")
+                out.append((day, r))
+            nxt = inner.get("nextUntil")
+            if not records or not isinstance(nxt, str) or not nxt:
+                break
+            until = nxt
+        return out[:count]
+
+    def program(self, ref: Ref, count: int) -> list[ProgramDay]:
+        def side(v: Any) -> tuple[int | None, int | None, int | None]:
+            if not isinstance(v, dict):
+                return None, None, None
+            return to_int(v.get("buyVolume")), to_int(v.get("sellVolume")), to_int(v.get("netBuyVolume"))
+
+        return [ProgramDay(d, *side(r.get("arbitrage")), *side(r.get("nonArbitrage")))
+                for d, r in self._records(c.PROGRAM_TRADES, ref, count)]
+
+    def short_selling(self, ref: Ref, count: int) -> list[ShortDay]:
+        return [ShortDay(d, to_int(r.get("shortSellingVolume")), to_int(r.get("shortSellingAmount")),
+                         dec(r.get("shortSellingVolumeRate")), dec(r.get("shortSellingAmountRate")))
+                for d, r in self._records(c.SHORT_SELLING, ref, count)]
+
+    def credit(self, ref: Ref, count: int) -> list[CreditDay]:
+        def side(v: Any) -> CreditSide | None:
+            if not isinstance(v, dict):
+                return None
+            return CreditSide(to_int(v.get("newQuantity")), to_int(v.get("returnQuantity")),
+                              to_int(v.get("balanceQuantity")), dec(v.get("balanceRate")), dec(v.get("tradingRate")))
+
+        return [CreditDay(d, side(r.get("marginLoan")), side(r.get("stockLoan")))
+                for d, r in self._records(c.CREDIT_TRADES, ref, count)]
+
+    def lending(self, ref: Ref, count: int) -> list[LendingDay]:
+        return [LendingDay(d, to_int(r.get("executionQuantity")), to_int(r.get("repaymentQuantity")),
+                           to_int(r.get("balanceQuantity")), to_int(r.get("balanceAmount")))
+                for d, r in self._records(c.SECURITIES_LENDING, ref, count)]
+
+    # ---- SectorFeed (S12g, D126) ------------------------------------------------------
+    def sectors(self) -> list[Sector]:
+        out: list[Sector] = []
+        for r in _rows(_result(self._get(c.SECTORS), dict).get("sectors")):
+            sid, name, depth = r.get("sectorId"), r.get("name"), r.get("depth")
+            if not isinstance(sid, str) or not isinstance(name, str) or not isinstance(depth, int):
+                raise Unavailable("shape: sector")
+            parent = r.get("parentSectorId")
+            out.append(Sector(sid, name, depth, parent if isinstance(parent, str) and parent else None))
+        return out
+
+    def members(self, sector_id: str, market: Market) -> list[SectorMember]:
+        if market not in COUNTRY:
+            raise Unsupported(market)
+        inner = _result(self._get(c.SECTOR_STOCKS, {"sectorId": sector_id}, {"marketCountry": COUNTRY[market]}), dict)
+        out: list[SectorMember] = []
+        for r in _rows(inner.get("stocks")):
+            sym, name = r.get("symbol"), r.get("name")
+            if not isinstance(sym, str) or not sym.strip() or not isinstance(name, str):
+                continue
+            out.append(SectorMember(c.to_code(market, sym), name.strip(), dec(r.get("marketCapitalization")),
+                                    _currency(r.get("currency"))))  # type: ignore[arg-type]
+        return out
+
+    # ---- DepthFeed (S12e, D124) -------------------------------------------------------
+    def book(self, ref: Ref) -> Book:
+        """호가: 응답에 온 단계 전부, 순서 그대로(asks 낮은 가격순, bids 높은 가격순). 시각 null 허용."""
+        if ref.scope not in ("kr", "us"):
+            raise Unsupported(ref.scope)
+        inner = _result(self._get(c.ORDERBOOK, params={"symbol": c.to_symbol(ref)}), dict)
+
+        def levels(key: str) -> list[Level]:
+            return [Level(need_dec(r.get("price"), "price"), need_dec(r.get("volume"), "volume"))
+                    for r in _rows(inner.get(key) if inner.get(key) is not None else [])]
+
+        return Book(aware(inner.get("timestamp")), _currency(inner.get("currency")), levels("asks"),  # type: ignore[arg-type]
+                    levels("bids"))
+
+    def ticks(self, ref: Ref, count: int) -> list[Tick]:
+        """최근 체결(당일), 최신 먼저. count는 1~50(실호출 확인)."""
+        if ref.scope not in ("kr", "us"):
+            raise Unsupported(ref.scope)
+        n = max(1, min(c.TRADES_MAX, count))
+        out: list[Tick] = []
+        for r in _rows(_result(self._get(c.TRADES, params={"symbol": c.to_symbol(ref), "count": str(n)}), list)):
+            at = aware(r.get("timestamp"))
+            if at is None:
+                raise Unavailable("shape: timestamp")
+            out.append(Tick(at, need_dec(r.get("price"), "price"), need_dec(r.get("volume"), "volume")))
+        return out
+
 
 class TossProvider:
     name = "toss"
 
     def __init__(self, creds: tuple[str, Any] | None, url: str = c.HOST, data_dir: Any = c.DATA_DIR,
                  transport: Any = None, now: Callable[[], datetime] = _now_utc,
-                 clock: Callable[[], float] | None = None, sleep: Callable[[float], None] | None = None) -> None:
+                 clock: Callable[[], float] | None = None, sleep: Callable[[float], None] | None = None,
+                 edge: tuple[float, float] | None = c.EDGE) -> None:
         self.owner = creds[0] if creds else ""
-        http = c.make_http(creds[0], creds[1], url, data_dir, transport, clock, sleep) if creds else None
+        http = c.make_http(creds[0], creds[1], url, data_dir, transport, clock, sleep, edge) if creds else None
         self._feeds = TossFeeds(http, now)
 
     def __repr__(self) -> str:
@@ -371,4 +477,7 @@ class TossProvider:
             SessionFeed: (f, kr_us),
             LimitsFeed: (f, kr_us),  # 미국은 값이 null로 옴 → 칸 숨김
             FxFeed: (f, frozenset({"fx"})),
+            DepthFeed: (f, kr_us),  # 미국 호가 200 (2026-12-09 실호출, catalog.md 끝)
+            ActivityFeed: (f, frozenset({"kr"})),  # 국내 전용(미국 400 unsupported-market) → 미국은 경로표에서 Unsupported
+            SectorFeed: (f, kr_us),
         }

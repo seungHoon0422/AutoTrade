@@ -2,7 +2,8 @@
 GET /api/runs/{id}, GET /api/proposals/latest, POST /api/proposals/{id}/reject·/validate·/approve,
 PUT /api/settings/auto-apply, GET /api/agent/history, POST /api/agent/rollback,
 GET /api/stocks/search, GET /api/stocks/{market}/{code}, GET /api/home, GET /api/market, GET /api/market/{code}, GET /api/board, GET /api/board/preview (D8·D11·D12·D13·D16~D19·D21·D32·D39·D42·D51·D53·D54·D55·D56·D62·D63·D69·D70·D41).
-S11 부가 패널(D112): GET /api/stocks/{market}/{code}/live·/info·/investors, GET /api/market/live?codes=."""
+S11 부가 패널(D112): GET /api/stocks/{market}/{code}/live·/info·/investors, GET /api/market/live?codes=.
+S12 상세 패널: GET /api/stocks/{market}/{code}/book (호가·체결, S12e)·/activity (일별 동향 4종, S12f)·/sectors (섹터, S12g)."""
 from __future__ import annotations
 
 import json
@@ -14,8 +15,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt
 
-from . import backtest, board, chart, guardrails, harness_builder, listing, market, prices, proposals, runs, stocks, user_settings, versions
+from . import backtest, board, chart, guardrails, harness_builder, listing, market, prices, proposals, runs, sectors, stocks, user_settings, versions
 from .db import LOCAL_USER_ID, connect, utc_now
+from .providers.base import aware
 from .providers.registry import Registry, get_registry
 
 router = APIRouter(prefix="/api")
@@ -394,11 +396,13 @@ def _panel(fn: Any, *args: Any) -> dict[str, Any] | None:
 def get_stock_live(
     market: Literal["kr", "us"],
     code: str,
+    tail: str | None = Query(None, max_length=40),
     source: listing.ListingSource = Depends(listing.listing_source),
     registry: Registry = Depends(get_registry),
 ) -> dict[str, Any]:
-    """지금 가격 (S11a·S11c): 현재가·기준 시각·장 상태·전날 대비·오늘 봉. 늘 200, 없는 종목 → live null."""
-    return {"live": _panel(stocks.stock_live, source, registry, market, code)}
+    """지금 가격 (S11a·S11c): 현재가·기준 시각·장 상태·전날 대비·오늘 봉. 늘 200, 없는 종목 → live null.
+    tail=<마지막 분봉 시각 ISO>(1일 화면, S12c·D122) → data.minutes = 그 시각 이후 분봉. 시간대 없는 값은 무시."""
+    return {"live": _panel(stocks.stock_live, source, registry, market, code, aware(tail))}
 
 
 @router.get("/stocks/{market}/{code}/info")
@@ -421,6 +425,45 @@ def get_stock_investors(
 ) -> dict[str, Any]:
     """투자자별 매매 (S11g). 늘 200, 없는 종목 → investors null. 미국 = unsupported(외부 호출 0)."""
     return {"investors": _panel(stocks.investors, source, registry, market, code)}
+
+
+@router.get("/stocks/{market}/{code}/book")
+def get_stock_book(
+    market: Literal["kr", "us"],
+    code: str,
+    source: listing.ListingSource = Depends(listing.listing_source),
+    registry: Registry = Depends(get_registry),
+) -> dict[str, Any]:
+    """호가·최근 체결 (S12e, D124). 늘 200, 없는 종목 → book null. 키 없음 = not_connected(외부 호출 0)."""
+    return {"book": _panel(stocks.book, source, registry, market, code)}
+
+
+@router.get("/stocks/{market}/{code}/activity")
+def get_stock_activity(
+    market: Literal["kr", "us"],
+    code: str,
+    source: listing.ListingSource = Depends(listing.listing_source),
+    registry: Registry = Depends(get_registry),
+) -> dict[str, Any]:
+    """일별 동향 4종 (S12f, D125): {program, short, credit, lending} 패널. 늘 200, 없는 종목 → activity null.
+    목록 파일이 없으면 4칸 모두 unavailable. 미국 = unsupported(외부 호출 0)."""
+    try:
+        return {"activity": stocks.activity(source, registry, market, code)}
+    except listing.ListingUnavailable:
+        return {"activity": {k: stocks.panel("unavailable") for k in stocks.ACTIVITY_KINDS}}
+
+
+@router.get("/stocks/{market}/{code}/sectors")
+def get_stock_sectors(
+    market: Literal["kr", "us"],
+    code: str,
+    prices: bool = False,
+    source: listing.ListingSource = Depends(listing.listing_source),
+    registry: Registry = Depends(get_registry),
+) -> dict[str, Any]:
+    """섹터 (S12g, D126). 늘 200, 없는 종목 → sectors null. prices=1(펼친 목록)일 때만 목록 종목 현재가(60초).
+    저장본이 아직 없으면 unavailable(그 시장 첫 요청 때 배경 저장 시작)."""
+    return {"sectors": _panel(sectors.panel, source, registry, market, code, prices)}
 
 
 @router.get("/stocks/{market}/{code}", response_model=None)

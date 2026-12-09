@@ -1,16 +1,17 @@
 /** 종목 메인 표 (S10b.design 1·3·4절): 정렬 탭(밑줄형, 주소 ?sort=) + 기준 시각 + 국내 종목 20행.
  * 열 = 순위, 종목, 현재가, 등락률(칸만 상승·하락 바탕), 거래대금, 거래량, 시가총액. 767px 이하는 종목·현재가·등락률 + 정렬 기준 값.
  * 줄 전체를 누르면 상세. 1280 이상은 줄에 마우스·포커스 → 미리보기(onPick). 사실 숫자만, 평가 말 없음(D93). */
-import type { FocusEvent, KeyboardEvent, MouseEvent, ReactNode } from "react";
+import { useEffect, useRef, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import type { Board, BoardRow, BoardSort, Market } from "../api";
 import ErrorLine from "../components/ErrorLine";
 import Tooltip from "../components/Tooltip";
-import { formatAbsPct, formatCount, formatEok, formatNum, formatSignedPct } from "../format";
-import { clock } from "./liveMath";
+import { formatAbsPct } from "../format";
+import { clock, type CellCol, type Changed } from "./liveMath";
 import MarketState from "./MarketState";
 import { boardPath } from "./MarketTabs";
 import { TEXT } from "./stockText";
+import { cellText, useChangedCells } from "./useChangedCells";
 import "../components/SubTabs.css";
 
 export type BoardState =
@@ -46,6 +47,13 @@ export default function RankTable(p: RankTableProps) {
   const board = p.state.kind === "ready" ? p.state.board : null;
   const asOf = board ? asOfClock(board.as_of) : null;
   const sortLabel = TEXT.sorts.find((s) => s.value === p.sort)?.label ?? "";
+  // 표 몸통만 상자 안 스크롤 (S12a). 시장·정렬 탭을 바꿀 때만 맨 위로
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (box.current) box.current.scrollTop = 0;
+  }, [p.market, p.sort]);
+  // 값이 바뀐 칸만 잠깐 테두리 (S12b). 갱신 때 표는 새 배열, 줄 key = 코드라 스크롤·올려 둔 줄은 그대로
+  const changed = useChangedCells(board);
 
   let body;
   if (p.state.kind === "loading") body = <div className="rank-wait" />;
@@ -60,7 +68,7 @@ export default function RankTable(p: RankTableProps) {
     body = <ErrorLine className="rank-status" message={TEXT.boardError} retryLabel={TEXT.retry} onRetry={p.onRetry} retrying={p.retrying} />;
   } else {
     const at = asOf ? TEXT.asOf(asOf) : "";
-    body = <Table {...p} board={board!} caption={p.market === "us" ? TEXT.boardCaptionUs(sortLabel, at) : TEXT.boardCaption(sortLabel, at)} />;
+    body = <Table {...p} board={board!} changed={changed} caption={p.market === "us" ? TEXT.boardCaptionUs(sortLabel, at) : TEXT.boardCaption(sortLabel, at)} />;
   }
 
   return (
@@ -86,12 +94,14 @@ export default function RankTable(p: RankTableProps) {
           </p>
         )}
       </div>
-      {body}
+      <div className="rank-box" ref={box}>
+        {body}
+      </div>
     </section>
   );
 }
 
-function Table({ board, sort, caption, picked, onPick, onLeavePick }: { board: Board; sort: BoardSort; caption: string } & RankTableProps) {
+function Table({ board, sort, caption, picked, onPick, onLeavePick, changed }: { board: Board; sort: BoardSort; caption: string; changed: Changed } & RankTableProps) {
   const navigate = useNavigate();
   const col = sortCol(sort);
   const th = (key: string, label: ReactNode) => (
@@ -103,7 +113,6 @@ function Table({ board, sort, caption, picked, onPick, onLeavePick }: { board: B
       {label}
     </th>
   );
-  const eok = (v: number | null) => (v === null ? "–" : formatEok(v));
   // 375: 4번째 열 = 정렬 기준 값(상승률·하락률 탭이면 거래대금)
   const mobileCol = col === "pct" ? "amount" : col;
 
@@ -138,6 +147,10 @@ function Table({ board, sort, caption, picked, onPick, onLeavePick }: { board: B
           const pct = r.change_pct;
           const tone = pct === null || pct === 0 ? "" : pct > 0 ? "is-up" : "is-down";
           const pick = () => onPick?.(r);
+          const text = cellText(r, board.decimals);
+          const flash = changed.get(r.code);
+          const fx = (col: CellCol) => (flash?.[col] ? ` is-flash-${flash[col]}` : "");
+          const val = (col: CellCol) => <span className={`rank-val${fx(col)}`}>{text[col]}</span>;
           return (
             <tr
               key={r.code}
@@ -156,22 +169,22 @@ function Table({ board, sort, caption, picked, onPick, onLeavePick }: { board: B
                 </Link>
                 <span className="rank-code">{r.code}</span>
               </td>
-              <td className="col-price">{formatNum(r.price, board.decimals)}</td>
+              <td className="col-price">{val("price")}</td>
               <td className="col-pct">
                 {pct === null ? (
                   "–"
                 ) : (
                   <>
-                    <span className={`rank-pct ${tone}`} aria-hidden="true">
-                      {pct === 0 ? "0.00%" : formatSignedPct(pct)}
+                    <span className={`rank-pct ${tone}${fx("pct")}`} aria-hidden="true">
+                      {text.pct}
                     </span>
                     <span className="sim-sr">{pct === 0 ? "0.00%" : TEXT.srPct(formatAbsPct(pct), pct > 0)}</span>
                   </>
                 )}
               </td>
-              <td className="col-amount">{eok(r.amount)}</td>
-              <td className="col-volume">{r.volume === null ? "–" : formatCount(r.volume)}</td>
-              <td className="col-cap">{eok(r.market_cap)}</td>
+              <td className="col-amount">{val("amount")}</td>
+              <td className="col-volume">{val("volume")}</td>
+              <td className="col-cap">{val("cap")}</td>
             </tr>
           );
         })}

@@ -247,3 +247,99 @@ def test_us_minute_business_day():
     assert bd("us", kst(2026, 12, 9, 9, 50)) == date(2026, 12, 8)  # 애프터마켓 끝 (ET 12-08 19:50)
     assert bd("us", kst(2026, 12, 9, 10, 1)) == date(2026, 12, 9)
     assert bd("kr", kst(2026, 12, 8, 20, 0)) == date(2026, 12, 8)
+
+
+# ---- S12c 상세 같은 값 (D122) + 가짜 장 중 (D127) ----------------------------------------
+
+class Mono:
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+
+def open_client(client, mono):
+    from app.main import app
+    from app.providers.fake import FakeProvider
+    from app.providers.registry import Registry
+
+    prov = FakeProvider(session="open", mono=mono)
+    reg = Registry({"fake": prov}, "fake", routes={}, now=prov.now)
+    app.dependency_overrides[get_registry] = lambda: reg
+    return reg
+
+
+def test_live_tail_open_head_bar_minutes_agree(client, monkeypatch):
+    """가짜 장 중 10:00 + 47초(k = 3): 현재가 = 59500 + 500·(3 − 2) = 60000 = 오늘 봉 종가 = 마지막 분봉 종가.
+    tail = 09:58 → 09:58·09:59·10:00 봉(tail 봉 포함). 다른 날 tail → 그날 봉 전부."""
+    from app.main import app
+
+    mono = Mono()
+    open_client(client, mono)
+    try:
+        mono.t = 47
+        p = data(client, "/api/stocks/kr/005930/live?tail=2026-12-04T09:58:00%2B09:00", "live")
+        d = p["data"]
+        assert (d["price"], d["bar"]["close"], d["bar"]["high"], d["bar"]["volume"]) == (60000, 60000, 60000, 5_003_000)
+        assert d["session"]["phase"] == "regular" and d["in_progress"] is True
+        assert p["as_of"].startswith("2026-12-04T10:00:47")
+        m = d["minutes"]
+        assert (m["day"], m["today"]) == ("2026-12-04", True)
+        assert [b[0] for b in m["bars"]] == ["2026-12-04T09:58:00+09:00", "2026-12-04T09:59:00+09:00",
+                                             "2026-12-04T10:00:00+09:00"]
+        assert m["bars"][-1][4] == d["price"]
+        # 1일 화면 응답의 마지막 분봉 = 꼬리 마지막 봉, 머리는 일봉 그대로 + 오늘 봉(장 중)
+        s = data(client, "/api/stocks/kr/005930?range=1d", "stock")
+        assert s["chart"]["bars"][-1] == m["bars"][-1] and len(s["chart"]["bars"]) == 60
+        whole = data(client, "/api/stocks/kr/005930/live?tail=2026-12-03T15:30:00%2B09:00", "live")["data"]["minutes"]
+        assert len(whole["bars"]) == 60 and whole["bars"][0][0] == "2026-12-04T09:01:00+09:00"
+        # tail 없음·시간대 없음 → minutes 없음(지금 값만)
+        assert "minutes" not in data(client, "/api/stocks/kr/005930/live", "live")["data"]
+        assert "minutes" not in data(client, "/api/stocks/kr/005930/live?tail=2026-12-04T09:58:00", "live")["data"]
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_live_tail_unsupported_minutes_is_null(client):
+    """미국 분봉이 없는 가짜 모드: minutes null, 지금 값은 그대로."""
+    d = data(client, "/api/stocks/us/AAPL/live?tail=2026-12-04T09:58:00%2B09:00", "live")["data"]
+    assert d["minutes"] is None and d["price"] == 161.25
+
+
+def test_chart_today_is_last_daily_bar(client):
+    """D122: 주·월 끝 묶음을 고칠 몫 = 묶음에 들어간 마지막 일봉."""
+    for q in ("range=1y&interval=w", "range=1y&interval=m", "range=1y"):
+        s = data(client, f"/api/stocks/kr/005930?{q}", "stock")
+        assert s["chart"]["today_bar"] == ["2026-12-04", 59000, 60000, 58500, 59500, 5000000]
+
+
+def test_live_closed_second_call_makes_no_provider_call(client):
+    """D128 장 밖: 가짜 기본 시계(국내 장 마감)에서 /live 두 번째 호출의 공급자 호출 0."""
+    from app.main import app
+    from app.providers.fake import FakeProvider
+    from app.providers.registry import Registry
+
+    class Count(FakeFeeds):
+        n = 0
+
+        def quotes(self, refs):
+            Count.n += 1
+            return super().quotes(refs)
+
+        def daily(self, ref, since):
+            Count.n += 1
+            return super().daily(ref, since)
+
+    prov = FakeProvider()
+    prov._feeds = Count()
+    reg = Registry({"fake": prov}, "fake", routes={}, now=prov.now)
+    app.dependency_overrides[get_registry] = lambda: reg
+    try:
+        data(client, "/api/stocks/kr/005930/live", "live")
+        n = Count.n
+        assert n > 0
+        data(client, "/api/stocks/kr/005930/live", "live")
+        assert Count.n == n
+    finally:
+        app.dependency_overrides.clear()

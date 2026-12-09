@@ -1,5 +1,6 @@
 .page {
   padding-top: var(--sp-6);
+  padding-bottom: var(--page-end-sm); /* 모든 화면 맨 아래 여백 (S12a) */
 }
 
 .page-title {
@@ -30,6 +31,7 @@
 @media (min-width: 768px) {
   .page {
     padding-top: var(--sp-10);
+    padding-bottom: var(--page-end);
   }
 
   /* h1이 숨으면 첫 덩어리가 위 32에서 시작 */

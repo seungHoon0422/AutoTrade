@@ -24,6 +24,8 @@ interface PageProps {
   lead?: ReactNode;
   /** h1을 다른 요소와 한 줄에 둘 때: h1을 받아 감싼 것을 돌려준다(종목 메인 h1 + 검색, 종목 상세 머리) */
   renderHeading?: (h1: ReactElement) => ReactNode;
+  /** .page에 더 붙일 클래스 (종목 메인 화면 높이 맞춤, S12a) */
+  className?: string;
   children?: ReactNode;
 }
 
@@ -36,6 +38,7 @@ export default function Page({
   headingHidden = false,
   lead,
   renderHeading,
+  className,
   children,
 }: PageProps) {
   usePageTitle(title);
@@ -54,7 +57,7 @@ export default function Page({
     </h1>
   );
   return (
-    <div className={headingHidden ? "page page--heading-hidden" : "page"}>
+    <div className={`${headingHidden ? "page page--heading-hidden" : "page"}${className ? ` ${className}` : ""}`}>
       {lead}
       {renderHeading ? renderHeading(h1) : h1}
       {children}

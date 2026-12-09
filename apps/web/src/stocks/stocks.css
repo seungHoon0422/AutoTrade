@@ -874,7 +874,8 @@ a.strip-link:focus-visible {
 .rank-table {
   width: 100%;
   table-layout: fixed;
-  border-collapse: collapse;
+  border-collapse: separate; /* sticky 머리 아래 선이 같이 붙도록 (S12a) */
+  border-spacing: 0;
   font-variant-numeric: tabular-nums;
 }
 
@@ -888,6 +889,10 @@ a.strip-link:focus-visible {
 }
 
 .rank-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
   height: var(--rank-head-h);
   font-size: var(--fs-13);
   line-height: var(--lh-13);
@@ -979,10 +984,8 @@ a.strip-link:focus-visible {
   background: var(--down-bg);
 }
 
-/* 미리보기: 표 오른쪽, 탭 줄 위와 맞춤, 따라 내려옴 */
+/* 미리보기: 표 오른쪽, 탭 줄 위와 맞춤. 페이지가 안 내려가므로 sticky 없음 (S12a) */
 .preview {
-  position: sticky;
-  top: calc(var(--header-h) + var(--sp-4));
   margin-top: var(--sp-10);
   min-width: 0;
 }
@@ -1621,9 +1624,10 @@ a.strip-link:focus-visible {
   cursor: default;
 }
 
-/* 지수 줄 3줄: 전날 대비 왼쪽, 장 상태 오른쪽 */
+/* 지수 줄 3줄: 전날 대비 왼쪽, 장 상태 오른쪽. 칸이 좁으면(1280 이상 6칸, "12월 4일 10:11 기준") 상태가 아랫줄 오른쪽으로 */
 .strip-line3 {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   column-gap: var(--sp-2);
@@ -1849,15 +1853,684 @@ a.strip-link:focus-visible {
   .stock-chart-empty {
     height: calc(var(--candle-price-h-sm) + var(--candle-axis-h));
   }
-
-  /* 375 지수 줄: 상태는 3줄 오른쪽 그대로, 넘치면 아래로 */
-  .strip-line3 {
-    flex-wrap: wrap;
-  }
 }
 
 @media (min-width: 1280px) {
   .stock-chart-empty {
     height: calc(var(--candle-price-h-wide) + var(--candle-axis-h));
+  }
+}
+
+/* ==== S12a 표 안 스크롤 + 아래 여백 (S12.design S12a) ==== */
+
+/* 표 상자: 탭 줄 아래부터. 몸통만 스크롤, 머리 sticky. 바닥에만 1px 선 */
+.rank-box {
+  position: relative; /* 안의 화면 읽기 전용 글자(absolute)도 상자 안에 잘리게 */
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+
+.rank-box:has(> .rank-table) {
+  border-bottom: var(--border);
+}
+
+.rank-box .rank-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+/* 1279 이하: 표 상자 높이 제한. 표 끝에서 계속 밀면 페이지가 내려감 */
+@media (max-width: 1279px) {
+  .rank-box {
+    max-height: var(--board-h-sm);
+  }
+}
+
+/* 1280 이상: 페이지(헤더 아래)를 화면 높이에 맞추고 [표 묶음 | 미리보기]가 남은 높이를 다 씀.
+   위 줄들 높이를 숫자로 빼지 않는다(지수 줄 높이가 바뀌어도 맞게) */
+@media (min-width: 1280px) {
+  .page--fit {
+    display: flex;
+    flex-direction: column;
+    min-height: calc(100dvh - var(--header-h) - var(--border-w));
+  }
+
+  .page--fit > .stocks-board {
+    flex: 1 1 0;
+    min-height: calc(var(--touch-min) + var(--border-w) + var(--board-min-h));
+    margin-top: var(--sp-4);
+    grid-template-rows: minmax(0, 1fr);
+    align-items: stretch;
+  }
+
+  .page--fit > .stocks-board > .rank,
+  .page--fit > .stocks-board > .preview {
+    margin-top: 0;
+  }
+
+  .page--fit .rank {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .page--fit .rank-box {
+    flex: 1 1 0;
+    min-height: 0;
+  }
+}
+
+/* ==== S12b 종목 표 바뀐 칸 표시 (S12.design S12b) ==== */
+
+/* 숫자 칸 값: 좌우 4 안쪽, 높이 = 등락률 알약. 테두리는 inset 그림자라 자리를 차지하지 않음 */
+.rank-val {
+  display: inline-flex;
+  align-items: center;
+  height: var(--pct-pill-h);
+  padding: 0 var(--sp-1);
+  border-radius: var(--radius-sm);
+}
+
+.rank-table td.col-price,
+.rank-table td.col-amount,
+.rank-table td.col-volume,
+.rank-table td.col-cap {
+  padding-right: 0;
+}
+
+.rank-table th.col-price,
+.rank-table th.col-amount,
+.rank-table th.col-volume,
+.rank-table th.col-cap {
+  padding-right: var(--sp-1);
+}
+
+.is-flash-up,
+.is-flash-down,
+.is-flash-flat {
+  animation: rank-flash-out var(--flash-fade) ease-out var(--flash-ms) forwards;
+}
+
+.is-flash-up {
+  box-shadow: inset 0 0 0 var(--border-w) var(--up);
+}
+
+.is-flash-down {
+  box-shadow: inset 0 0 0 var(--border-w) var(--down);
+}
+
+.is-flash-flat {
+  box-shadow: inset 0 0 0 var(--border-w) var(--ink-500);
+}
+
+@keyframes rank-flash-out {
+  to {
+    box-shadow: inset 0 0 0 var(--border-w) transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .is-flash-up,
+  .is-flash-down,
+  .is-flash-flat {
+    animation-duration: 0s;
+  }
+}
+
+@media (max-width: 767px) {
+  .rank-val {
+    height: var(--pct-pill-h-sm);
+  }
+}
+
+/* ==== S12d 미리보기 채우기 (S12.design S12d, 1280 이상) ==== */
+
+.preview {
+  display: flex;
+  flex-direction: column;
+}
+
+.preview-time {
+  height: var(--preview-time-h);
+  margin: var(--sp-1) 0 0;
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--ink-500);
+}
+
+.preview-ranges {
+  margin-top: var(--sp-4);
+}
+
+/* 숫자 2×2: 2열 사이 1px 선 + 좌우 16, 줄 24. 라벨 왼쪽 / 값 오른쪽 */
+.preview-nums {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin: var(--sp-4) 0 0;
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+}
+
+.preview-num {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--sp-2);
+  height: var(--preview-num-row-h);
+}
+
+.preview-num:nth-child(odd) {
+  padding-right: var(--sp-4);
+}
+
+.preview-num:nth-child(even) {
+  padding-left: var(--sp-4);
+  border-left: var(--border);
+}
+
+.preview-num dt {
+  color: var(--ink-500);
+  white-space: nowrap;
+}
+
+.preview-num dd {
+  margin: 0;
+  font-weight: var(--fw-600);
+  color: var(--ink-900);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 차트 = 남는 높이, --preview-chart-min ~ max */
+.preview .preview-chart {
+  flex: 1 1 0;
+  height: auto;
+  min-height: var(--preview-chart-min);
+  max-height: var(--preview-chart-max);
+}
+
+/* ==== S12e~g 상세 오른쪽 패널 탭 (S12.design 공통 배치) ==== */
+
+.stock-panel {
+  min-width: 0;
+}
+
+/* 1280 미만: 시세 표(·관계 줄) 아래 32 */
+.stocks-col .quote-main > .stock-panel {
+  margin-top: var(--sp-8);
+}
+
+/* 탭 줄: SubTabs 모양, 아래 24. 넘치면 가로로 밀림(스크롤바 숨김) */
+.sub-tabs.panel-tabs {
+  margin: 0 0 var(--sp-6);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.panel-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.stock-daily--tab {
+  margin-top: 0;
+  border-top: 0;
+}
+
+.stock-panel .inv {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* ---- 호가·체결 (S12e) ---- */
+.book-asof {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--ink-500);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 펼침: 상자 최대 10줄 안 스크롤(375도 상자 유지). 접힘(5+5단계)은 상자 스크롤 없음 */
+.book-box.is-open {
+  max-height: calc(var(--book-body-max) + var(--book-row-h));
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.book-table,
+.trade-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+
+.book-table thead th,
+.trade-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: var(--book-row-h);
+  padding: 0;
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  font-weight: var(--fw-400);
+  color: var(--ink-500);
+  background: var(--bg);
+  border-bottom: var(--border);
+}
+
+.book-table thead th:first-child {
+  text-align: right;
+}
+
+.book-table thead th:nth-child(2) {
+  text-align: center;
+}
+
+.book-table thead th:last-child {
+  text-align: left;
+}
+
+.book-table td {
+  height: var(--book-row-h);
+  padding: 0;
+  vertical-align: middle;
+}
+
+.book-price {
+  text-align: center;
+  border-left: var(--border);
+  border-right: var(--border);
+}
+
+.book-price-num {
+  display: inline-block;
+  padding: 0 var(--sp-1);
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  font-weight: var(--fw-500);
+  color: var(--ink-900);
+  border-radius: var(--radius-sm);
+}
+
+/* 전날 종가 대비 가격 색(simulation.css .sim-up·.sim-down보다 구체적이어야 위 ink-900을 이긴다) */
+.book-price-num.sim-up {
+  color: var(--up);
+}
+
+.book-price-num.sim-down {
+  color: var(--down);
+}
+
+/* 현재가와 같은 단계: 1px ink-900 테두리(자리 안 차지) */
+.book-price-num.is-now {
+  box-shadow: inset 0 0 0 var(--border-w) var(--ink-900);
+}
+
+/* 잔량: 가격 열 쪽 끝에 붙고, 막대는 가격 열 쪽에서 바깥으로 자람. 매도·매수 같은 색 */
+.book-qty {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: var(--book-bar-h);
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--ink-900);
+}
+
+.book-ask .book-qty {
+  justify-content: flex-end;
+  padding-right: var(--sp-2);
+}
+
+.book-bid .book-qty {
+  justify-content: flex-start;
+  padding-left: var(--sp-2);
+}
+
+.book-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: calc(var(--ratio) * var(--book-bar-max));
+  background: var(--line);
+}
+
+.book-ask .book-bar {
+  right: 0;
+}
+
+.book-bid .book-bar {
+  left: 0;
+}
+
+.book-qty-num {
+  position: relative;
+}
+
+.book-title {
+  margin: var(--sp-6) 0 var(--sp-2);
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  font-weight: var(--fw-600);
+}
+
+.trade-box {
+  max-height: calc(var(--trade-body-max) + var(--book-row-h));
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.trade-table th,
+.trade-table td {
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  text-align: right;
+}
+
+.trade-table th:first-child,
+.trade-table td:first-child {
+  text-align: left;
+}
+
+.trade-table td {
+  height: var(--panel-row-h);
+  padding: 0;
+  color: var(--ink-900);
+  border-bottom: var(--border);
+}
+
+.book-error {
+  margin: 0;
+}
+
+@media (max-width: 767px) {
+  .book-bar {
+    width: calc(var(--ratio) * var(--book-bar-max-sm));
+  }
+
+  /* 375: 체결 몸통 상자 없이 다(호가 상자만 예외, S12e.design) */
+  .trade-box {
+    max-height: none;
+  }
+}
+
+/* ---- 동향 (S12f) ---- */
+/* 칩 줄: 차트 기간 버튼 모양, 사이 4, 아래 16. 넘치면 가로로 밀림(스크롤바 숨김) */
+.flow-chips {
+  display: flex;
+  gap: var(--sp-1);
+  margin-bottom: var(--sp-4);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.flow-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.flow-latest-items {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--sp-6);
+  row-gap: var(--sp-1);
+  margin: 0;
+}
+
+.flow-latest-item {
+  display: flex;
+  column-gap: var(--sp-2);
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+}
+
+.flow-latest-item dt {
+  color: var(--ink-500);
+}
+
+.flow-latest-item dd {
+  margin: 0;
+  font-weight: var(--fw-600);
+  color: var(--ink-900);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 표: 몸통 8줄 안 스크롤, 넘치는 열은 이 표만 가로 스크롤 + 날짜 열 고정 */
+.flow-scroll {
+  max-height: calc(var(--panel-body-max) + var(--sp-12)); /* 머리가 두 줄(48)이어도 몸통 8줄 */
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+.flow-table {
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  font-variant-numeric: tabular-nums;
+}
+
+.flow-table th,
+.flow-table td {
+  height: var(--panel-row-h);
+  padding: 0 0 0 var(--sp-2);
+  text-align: right;
+  white-space: nowrap;
+  color: var(--ink-900);
+  border-bottom: var(--border);
+}
+
+.flow-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  min-width: var(--flow-col-num);
+  font-weight: var(--fw-400);
+  color: var(--ink-500);
+  white-space: normal;
+  word-break: keep-all;
+  background: var(--bg);
+}
+
+.flow-table thead th.flow-col--mid {
+  min-width: var(--flow-col-num-mid);
+}
+
+.flow-table thead th.flow-col--wide {
+  min-width: var(--flow-col-num-wide);
+}
+
+.flow-table thead th.flow-col--rate {
+  min-width: var(--flow-col-rate);
+}
+
+.flow-table th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  min-width: var(--flow-col-date);
+  padding-left: 0;
+  text-align: left;
+  background: var(--bg);
+}
+
+.flow-table thead th:first-child {
+  z-index: 2;
+}
+
+.flow-table tbody th {
+  font-weight: var(--fw-400);
+}
+
+@media (max-width: 767px) {
+  .flow-chips .flow-chip {
+    height: var(--touch-min);
+  }
+
+  /* 375: 몸통 상자 없이 다(겹친 스크롤 피함). 가로 넘침만 표 안에서 */
+  .flow-scroll {
+    max-height: none;
+  }
+
+  .flow-table thead th,
+  .flow-table thead th.flow-col--mid,
+  .flow-table thead th.flow-col--wide {
+    min-width: var(--flow-col-num-sm);
+  }
+
+  .flow-table thead th.flow-col--rate {
+    min-width: var(--flow-col-rate-sm);
+  }
+
+  .flow-table th:first-child {
+    min-width: var(--flow-col-date-sm);
+  }
+}
+
+/* ---- 섹터 (S12g) ---- */
+.sector-paths {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: var(--sp-4);
+}
+
+/* 경로 줄 36: 상위 단계 15 ink-500, 마지막 단계 15/600 ink-900. 고르지 않은 경로는 전부 ink-500 */
+.sector-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-height: var(--panel-row-h);
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  color: var(--ink-500);
+  text-align: left;
+  white-space: pre;
+  background: none;
+  border: 0;
+}
+
+button.sector-path {
+  cursor: pointer;
+}
+
+.sector-path.is-on .sector-leaf {
+  font-weight: var(--fw-600);
+  color: var(--ink-900);
+}
+
+.sector-asof {
+  margin: 0 0 var(--sp-1);
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--ink-500);
+  text-align: right;
+}
+
+.sector-box {
+  max-height: calc(var(--panel-body-max) + var(--panel-row-h));
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.sector-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.sector-table th,
+.sector-table td {
+  height: var(--panel-row-h);
+  padding: 0 0 0 var(--sp-2);
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--ink-900);
+  text-align: right;
+  white-space: nowrap;
+  border-bottom: var(--border);
+}
+
+.sector-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  font-weight: var(--fw-400);
+  color: var(--ink-500);
+  background: var(--bg);
+}
+
+.sector-table th:first-child {
+  padding-left: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+
+.sector-table thead th:nth-child(2) {
+  width: var(--sector-col-price);
+}
+
+.sector-table thead th:nth-child(3) {
+  width: var(--sector-col-cap);
+}
+
+.sector-table tbody th {
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  font-weight: var(--fw-400);
+}
+
+.sector-table tbody th a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.sector-code {
+  font-size: var(--fs-13);
+  color: var(--ink-500);
+}
+
+.sector-table tr.is-link {
+  cursor: pointer;
+}
+
+.sector-table tr.is-link:hover > * {
+  background: var(--bg-sub);
+}
+
+/* 지금 종목: 바탕 --bg-sub + 이름 600. 몸통 스크롤 밖이면 상자 바닥에 붙음 */
+.sector-table tr.is-me > * {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--bg-sub);
+}
+
+.sector-table tr.is-me th > span:first-child {
+  font-weight: var(--fw-600);
+}
+
+@media (max-width: 767px) {
+  button.sector-path {
+    min-height: var(--touch-min);
+  }
+
+  .sector-table th,
+  .sector-table td {
+    height: var(--touch-min);
+  }
+
+  /* 375: 몸통 상자 없이 다 */
+  .sector-box {
+    max-height: none;
   }
 }

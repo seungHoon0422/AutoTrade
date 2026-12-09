@@ -78,7 +78,7 @@ class Server:
 
 def toss(tmp_path, server, now=NOW, clock=None):
     return TossProvider(("cid", Secret("s3cr3t-value")), tc.HOST, tmp_path, transport=httpx.MockTransport(server),
-                        now=lambda: now, clock=clock, sleep=lambda s: None)
+                        now=lambda: now, clock=clock, sleep=lambda s: None, edge=None)
 
 
 def feeds(tmp_path, server, **kw):
@@ -329,7 +329,7 @@ def test_429_blocks_group_without_retry(tmp_path):
 
 def _rate_feeds(tmp_path, server, sleeps):
     return TossProvider(("cid", Secret("s3cr3t-value")), tc.HOST, tmp_path, transport=httpx.MockTransport(server),
-                        now=lambda: NOW, sleep=sleeps.append)._feeds
+                        now=lambda: NOW, sleep=sleeps.append, edge=None)._feeds
 
 
 def test_429_waits_retry_after_then_retries(tmp_path):
@@ -376,6 +376,25 @@ def test_rate_spacing_from_start():
     for _ in range(3):
         b.take()
     assert len(sleeps) == 2 and all(0.2 < s <= 0.25 for s in sleeps)
+
+
+def test_edge_wait_skips_start_of_second():
+    """토스 초 시작 무렵(0.97~0.28)엔 보내지 않고 0.28까지 기다린다 (D130). 그 밖은 바로."""
+    from app.providers.http import _Bucket, edge_wait
+
+    assert tc.EDGE == (0.97, 0.28)
+    assert edge_wait(tc.EDGE, 100.10) == pytest.approx(0.18)
+    assert edge_wait(tc.EDGE, 100.00) == pytest.approx(0.28)
+    assert edge_wait(tc.EDGE, 100.98) == pytest.approx(0.30)  # 초를 넘어 감싸는 구간
+    assert edge_wait(tc.EDGE, 100.28) == 0 and edge_wait(tc.EDGE, 100.5) == 0 and edge_wait(tc.EDGE, 100.96) == 0
+    assert edge_wait(None, 100.1) == 0
+    sleeps = []
+    b = _Bucket(100.0, sleeps.append, edge=tc.EDGE, wall=lambda: 1_700_000_000.05)
+    b.take()
+    assert sleeps == [pytest.approx(0.23)]
+    sleeps.clear()
+    _Bucket(100.0, sleeps.append, edge=tc.EDGE, wall=lambda: 1_700_000_000.5).take()
+    assert sleeps == []
 
 
 def test_chart_group_is_serial(tmp_path):
@@ -551,9 +570,11 @@ def test_forbidden_route_blocked_before_network(tmp_path):
     server = Server()
     http = feeds(tmp_path, server).http
     with pytest.raises(ForbiddenRoute):
-        http.get("/api/v1/trades")
+        http.get("/api/v1/sectors/rankings")  # 섹터 순위·요약·ETF는 허용 표 밖 (D126)
     with pytest.raises(ForbiddenRoute):
-        http.get("/api/v1/stocks/{symbol}/program-trades", {"symbol": "005930"})
+        http.get("/api/v1/sectors/{sectorId}/etfs", {"sectorId": "1"})
+    with pytest.raises(ForbiddenRoute):
+        http.get("/api/v1/rankings/investor-trading")
     with pytest.raises(ForbiddenRoute):
         http.get(tc.WARNINGS, {"symbol": "../accounts"})  # 경로 인자 형식 밖
     with pytest.raises(ForbiddenRoute):
@@ -561,13 +582,32 @@ def test_forbidden_route_blocked_before_network(tmp_path):
     assert server.requests == []
 
 
+# 허용 경로 = 정해 둔 집합과 정확히 같음 (D128). 새 경로는 이 표를 같이 고쳐야 들어간다
+ALLOWED_S11 = {
+    ("POST", "/oauth2/token", "AUTH"),
+    ("GET", "/api/v1/prices", "MARKET_DATA"), ("GET", "/api/v1/price-limits", "MARKET_DATA"),
+    ("GET", "/api/v1/candles", "MARKET_DATA_CHART"), ("GET", "/api/v1/stocks", "STOCK"),
+    ("GET", "/api/v1/stocks/all", "STOCK_ALL"), ("GET", "/api/v1/stocks/{symbol}/warnings", "STOCK"),
+    ("GET", "/api/v1/stocks/{symbol}/investor-trading", "STOCK_TRADING_TREND"),
+    ("GET", "/api/v1/exchange-rate", "MARKET_INFO"), ("GET", "/api/v1/market-calendar/KR", "MARKET_INFO"),
+    ("GET", "/api/v1/market-calendar/US", "MARKET_INFO"), ("GET", "/api/v1/rankings", "RANKING"),
+    ("GET", "/api/v1/market-indicators/prices", "MARKET_INDICATOR"),
+    ("GET", "/api/v1/market-indicators/{symbol}/candles", "MARKET_INDICATOR_CHART"),
+}
+ALLOWED_S12 = {
+    ("GET", "/api/v1/orderbook", "MARKET_DATA"), ("GET", "/api/v1/trades", "MARKET_DATA"),  # S12e (D124)
+    ("GET", "/api/v1/stocks/{symbol}/program-trades", "STOCK_TRADING_TREND"),  # S12f (D125)
+    ("GET", "/api/v1/stocks/{symbol}/short-selling", "STOCK_TRADING_TREND"),
+    ("GET", "/api/v1/stocks/{symbol}/credit-trades", "STOCK_TRADING_TREND"),
+    ("GET", "/api/v1/stocks/{symbol}/securities-lending", "STOCK_TRADING_TREND"),
+    ("GET", "/api/v1/sectors", "SECTOR"), ("GET", "/api/v1/sectors/{sectorId}/stocks", "SECTOR"),  # S12g (D126)
+}
+
+
 def test_routes_table_exact():
     assert [(r.method, r.template) for r in tc.ROUTES if r.method == "POST"] == [("POST", "/oauth2/token")]
-    assert {r.template for r in tc.ROUTES if r.method == "GET"} == {
-        "/api/v1/prices", "/api/v1/price-limits", "/api/v1/candles", "/api/v1/stocks", "/api/v1/stocks/all",
-        "/api/v1/stocks/{symbol}/warnings", "/api/v1/stocks/{symbol}/investor-trading", "/api/v1/exchange-rate",
-        "/api/v1/market-calendar/KR", "/api/v1/market-calendar/US", "/api/v1/rankings",
-        "/api/v1/market-indicators/prices", "/api/v1/market-indicators/{symbol}/candles"}
+    got = [(r.method, r.template, r.group) for r in tc.ROUTES]
+    assert len(got) == len(set(got)) and set(got) == ALLOWED_S11 | ALLOWED_S12
     assert set(tc.RATES) == {r.group for r in tc.ROUTES}
     assert tc.RATES["STOCK_ALL"] == 0.8 and tc.RATES["MARKET_DATA"] == 12.0  # 문서 × 0.8
 
@@ -762,13 +802,20 @@ def test_contract_fake_covers_every_capability():
 # ---- 글자 경계 (D97·D115) -----------------------------------------------------------------
 
 FORBIDDEN = ("orders", "conditional-orders", "X-Tossinvest-Account", "/accounts", "/holdings", "/transactions",
-             "buying-power", "sellable-quantity", "commissions")
+             "buying-power", "sellable-quantity", "commissions",
+             "sectors/rankings", "/etfs", "rankings/investor-trading")  # D128: 섹터 순위·ETF, 투자자 순위 (D93·D126)
 
 
 def test_no_account_or_order_paths_anywhere_in_app():
     for path in sorted(p for p in APP_DIR.rglob("*") if p.is_file() and p.suffix in (".py", ".json", ".yaml", ".md")):
         text = path.read_text("utf-8")
         assert not [w for w in FORBIDDEN if w in text], path
+
+
+def test_no_sector_summary_in_toss_package():
+    """D128: 섹터 한 줄 요약(summary)은 읽지도 않는다."""
+    for p in sorted((APP_DIR / "providers" / "toss").rglob("*.py")):
+        assert "summary" not in p.read_text("utf-8"), p
 
 
 def _rel(p):
@@ -807,6 +854,7 @@ def test_reveal_only_in_auth():
 
 def test_aware_parses_spec_times():
     assert aware("2026-03-25T09:30:00.123+09:00") == datetime(2026, 3, 25, 0, 30, 0, 123000, tzinfo=timezone.utc)
-    assert aware("2026-03-25T09:30:00.1+09:00") == datetime(2026, 3, 25, 0, 30, tzinfo=timezone.utc)
+    # 3.10은 소수 초를 버리고, 3.11+는 그대로 읽는다 — 초 단위까지만 비교
+    assert aware("2026-03-25T09:30:00.1+09:00").replace(microsecond=0) == datetime(2026, 3, 25, 0, 30, tzinfo=timezone.utc)
     assert aware("2026-03-25T00:00:00Z") == datetime(2026, 3, 25, tzinfo=timezone.utc)
     assert aware("2026-03-25T09:30:00") is None and aware(None) is None

@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, type ReactNode } from "react";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   getStock,
   getStockInfo,
-  getStockInvestors,
   getStockLive,
+  getStockSectors,
   ListingUnavailableError,
   StockPricesError,
   type Live,
@@ -13,14 +13,20 @@ import {
   type Stock,
   type StockBasics,
   type StockInfo,
+  type Sectors,
 } from "../api";
 import { formatCap, formatEok, formatNum } from "../format";
 import Badges from "./Badge";
+import DailyTable from "./DailyTable";
 import InfoLine, { infoItems } from "./InfoLine";
-import InvestorPanel from "./InvestorPanel";
-import { liveOf, mergeLive, nextDelay } from "./liveMath";
+import FlowPanel from "./FlowPanel";
+import { liveOf, mergeLive, minuteTail, nextDelay } from "./liveMath";
 import MarketState from "./MarketState";
-import { useMinuteRefresh, usePoll } from "./usePoll";
+import OrderBook from "./OrderBook";
+import { panelOf, type PanelTab } from "./panelMath";
+import PanelTabs from "./PanelTabs";
+import SectorPanel from "./SectorPanel";
+import { usePoll } from "./usePoll";
 import ErrorLine from "../components/ErrorLine";
 import Page, { usePageTitle } from "../components/Page";
 import { useMedia, WIDE } from "../components/useMedia";
@@ -36,7 +42,7 @@ import "../simulation/simulation.css"; // .sim-up, .sim-down, .sim-sr, .sim-nowr
 import "./stocks.css";
 
 const INFO_MS = 5 * 60_000; // 지정 사항 5분, 나머지는 서버가 하루 캐시
-const INVESTORS_MS = 3600_000;
+const SECTOR_RETRY_MS = 60_000;
 
 function isMarket(value: string): value is Market {
   return value === "kr" || value === "us";
@@ -58,6 +64,7 @@ export default function StockPage() {
   const code = rawCode.toUpperCase();
   const stockKey = `${rawMarket}/${code}`;
   const wide = useMedia(WIDE); // 1280 이상: 머리 한 줄 + [차트 | 패널] (S10c)
+  const [params] = useSearchParams();
 
   const enabled = market !== null && rawCode === code;
   const q = useQuoteScreen<Stock, StockBasics>({
@@ -67,11 +74,13 @@ export default function StockPage() {
     fail: stockFailure,
   });
 
-  // 지금 값(S11a) 15초(장 열림) / 다음 상태 바뀔 때(닫힘), 종목 정보(S11b) 5분, 투자자별 매매(S11g) 1시간
+  // 지금 값(S11a) 15초(장 열림) / 다음 상태 바뀔 때(닫힘), 종목 정보(S11b) 5분. 투자자별 매매·동향·호가는 패널 탭 안에서(보일 때만).
+  // 1일 화면이면 같은 /live 응답에 분봉 꼬리를 받는다(S12c, D122: 상세 전체 다시 받기 안 함)
   const pollKey = enabled ? stockKey : null;
+  const tail = useRef<string | null>(null);
   const live = usePoll<Panel<Live> | null>(
     pollKey,
-    useCallback(() => getStockLive(market as Market, code), [market, code]),
+    useCallback(() => getStockLive(market as Market, code, tail.current), [market, code]),
     nextDelay,
   );
   const info = usePoll<Panel<StockInfo> | null>(
@@ -79,16 +88,23 @@ export default function StockPage() {
     useCallback(() => getStockInfo(market as Market, code), [market, code]),
     (p) => (p && p.state === "ok" ? INFO_MS : null),
   );
-  const investors = usePoll(
+  // 섹터(S12g): 섹터 탭을 보일지(안 속하면 탭 없음) 알려고 한 번. 저장본이 아직 없으면(배경 저장 중) 60초 뒤 다시
+  const sectorsBase = usePoll<Panel<Sectors> | null>(
     pollKey,
-    useCallback(() => getStockInvestors(market as Market, code), [market, code]),
-    (p) => (p && p.state === "ok" ? INVESTORS_MS : null),
+    useCallback(() => getStockSectors(market as Market, code), [market, code]),
+    (p) => (p && p.state === "unavailable" && !p.data ? SECTOR_RETRY_MS : null),
   );
   const nowLive = liveOf(live);
   const raw = q.current?.kind === "ready" ? q.current.data : null;
-  const merged = useMemo(() => (raw ? mergeLive(raw, nowLive) : null), [raw, nowLive]);
-
-  useMinuteRefresh(q.range, nowLive, q.refresh);
+  // 덧씌운 값을 쌓아 간다(분봉 꼬리가 응답마다 이어 붙게). 새 상세 응답(기간·봉 바꿈)이 오면 처음부터
+  const acc = useRef<{ raw: Stock; data: Stock } | null>(null);
+  const merged = useMemo(() => {
+    if (!raw) return null;
+    const data = mergeLive(acc.current?.raw === raw ? acc.current.data : raw, nowLive);
+    acc.current = { raw, data };
+    return data;
+  }, [raw, nowLive]);
+  tail.current = minuteTail(merged?.chart);
 
   // 코드는 대문자로: 주소도 바꾼다 (/stocks/us/brk-b → /stocks/us/BRK-B)
   useEffect(() => {
@@ -142,6 +158,41 @@ export default function StockPage() {
   const items = ready && facts ? infoItems(facts, stockMoney(ready.market).price) : [];
   const wideItems = ready && facts ? infoItems(facts, (v) => formatNum(v, ready.decimals)) : [];
   const liveDay = nowLive?.in_progress && nowLive.bar ? nowLive.bar.date : null;
+  // 오른쪽 패널 탭 (S12e~g): 일별 시세 / 호가 / 동향 / 섹터. 고른 탭 내용만 화면에 있다(안 보이는 탭은 부르지 않음).
+  // 섹터에 안 속한 종목(ETF 등)은 섹터 탭 없음
+  const noSector = sectorsBase?.state === "ok" && sectorsBase.data?.groups.length === 0;
+  const tabs: PanelTab[] = noSector ? ["daily", "book", "flow"] : ["daily", "book", "flow", "sector"];
+  const tab = panelOf(params.get("panel"), tabs);
+  const panel = ready && (
+    <section className="stock-panel">
+      <PanelTabs tabs={tabs} current={tab} />
+      {tab === "daily" && (
+        <DailyTable decimals={ready.decimals} days={ready.days} open onToggle={q.toggleDaily} panel={wide} inTab liveDay={liveDay} />
+      )}
+      {tab === "book" && (
+        <OrderBook
+          key={stockKey}
+          market={ready.market}
+          code={ready.code}
+          experience={ready.experience}
+          price={ready.last.close}
+          prevClose={ready.prev?.close ?? null}
+          decimals={ready.decimals}
+        />
+      )}
+      {tab === "flow" && <FlowPanel key={stockKey} market={ready.market} code={ready.code} experience={ready.experience} />}
+      {tab === "sector" && (
+        <SectorPanel
+          key={stockKey}
+          market={ready.market}
+          code={ready.code}
+          experience={ready.experience}
+          base={sectorsBase}
+          session={nowLive?.session ?? null}
+        />
+      )}
+    </section>
+  );
   return (
     <Page
       title={basics.name}
@@ -188,7 +239,7 @@ export default function StockPage() {
             cap={cap?.table}
             info={items}
             liveDay={liveDay}
-            investors={<InvestorPanel key={stockKey} panel={investors} experience={ready.experience} />}
+            panel={panel}
           />
         )}
       </div>

@@ -123,6 +123,8 @@ export default function CandleChart(props: CandleChartProps) {
   const wideRef = useRef(wide);
   wideRef.current = wide;
   const resizeRef = useRef<(() => void) | null>(null);
+  // 지금 올려 둔 봉(S12c): 값 갱신으로 차트를 다시 그려도 같은 자리에 상자를 다시 띄운다. 차트 밖으로 나가면 null
+  const heldRef = useRef<{ index: number; touch: boolean } | null>(null);
 
   useEffect(() => {
     const box = boxRef.current;
@@ -146,7 +148,11 @@ export default function CandleChart(props: CandleChartProps) {
         const v = px(`${name}${sm}`);
         return Number.isFinite(v) ? v : px(name); // 그 폭의 토큰이 없으면 기본 높이
       };
-      if (compact) return [px("--preview-chart-h") - px("--candle-axis-h")];
+      if (compact) {
+        // 미리보기: 감싼 칸 높이(남는 높이, CSS가 min~max로 정함)를 채운다. 칸 높이가 없으면 토큰 높이
+        const room = box.parentElement?.clientHeight ?? 0;
+        return [(room > 0 ? room : px("--preview-chart-h")) - px("--candle-axis-h")];
+      }
       const out = [h("--candle-price-h")];
       if (volumeOn) out.push(h("--candle-volume-h"));
       if (show.rsi) out.push(h("--candle-sub-h"));
@@ -335,10 +341,12 @@ export default function CandleChart(props: CandleChartProps) {
     const clamp = (logical: number) => Math.min(last, Math.max(from, Math.round(logical) + from));
     const hoverAt = (i: number, touch: boolean) => {
       const x = xOf(i);
+      heldRef.current = { index: i, touch };
       hoverRef.current(x === null ? null : { index: i, x, touch });
     };
     const onMove = (param: MouseEventParams<Time>) => {
       if (!param.point || param.logical === undefined || param.logical < -0.5 || param.logical > last - from + 0.5) {
+        heldRef.current = null;
         hoverRef.current(null);
         return;
       }
@@ -363,8 +371,24 @@ export default function CandleChart(props: CandleChartProps) {
     const onPointerEnd = (e: PointerEvent) => {
       if (e.pointerType !== "touch") return;
       chart.clearCrosshairPosition();
+      heldRef.current = null;
       hoverRef.current(null);
     };
+    const onLeave = () => {
+      heldRef.current = null;
+    };
+    box.addEventListener("mouseleave", onLeave);
+    // 값 갱신으로 다시 그렸으면 올려 두었던 봉에 십자선·상자를 다시(가리키던 봉이 끝 봉이면 새 값)
+    const held = heldRef.current;
+    let restore = 0;
+    if (held && !compact) {
+      restore = requestAnimationFrame(() => {
+        const i = Math.min(Math.max(held.index, from), last);
+        const first = chart.panes()[0].getSeries()[0];
+        if (first) chart.setCrosshairPosition(bars[i][4], time(i), first);
+        hoverAt(i, held.touch);
+      });
+    }
     box.addEventListener("pointerdown", onPointer);
     box.addEventListener("pointermove", onPointer);
     box.addEventListener("pointerup", onPointerEnd);
@@ -372,6 +396,8 @@ export default function CandleChart(props: CandleChartProps) {
     box.addEventListener("pointerleave", onPointerEnd);
 
     return () => {
+      cancelAnimationFrame(restore);
+      box.removeEventListener("mouseleave", onLeave);
       box.removeEventListener("pointerdown", onPointer);
       box.removeEventListener("pointermove", onPointer);
       box.removeEventListener("pointerup", onPointerEnd);

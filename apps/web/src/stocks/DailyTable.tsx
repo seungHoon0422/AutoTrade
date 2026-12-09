@@ -13,22 +13,24 @@ interface DailyTableProps {
   panel?: boolean;
   /** 오늘 진행 중인 봉의 날짜: 그 줄 날짜 옆 "장 중" */
   liveDay?: string | null;
+  /** 패널 탭 안(S12e~g): 제목·펼치기 버튼 없이 펼친 채(탭 이름이 제목) */
+  inTab?: boolean;
 }
 
-export default function DailyTable({ decimals, days, open, onToggle, panel = false, liveDay = null }: DailyTableProps) {
+export default function DailyTable({ decimals, days, open, onToggle, panel = false, liveDay = null, inTab = false }: DailyTableProps) {
   const hasVolume = days.some((d) => d.volume !== null);
   const topYear = days[0]?.date.slice(0, 4);
   const n = (v: number) => formatNum(v, decimals);
   return (
-    <section className={panel ? "stock-daily stock-daily--panel" : "stock-daily"}>
-      {panel ? (
+    <section className={`stock-daily${panel ? " stock-daily--panel" : ""}${inTab ? " stock-daily--tab" : ""}`}>
+      {inTab ? null : panel ? (
         <h2 className="stock-daily-title">{TEXT.dailyTitle}</h2>
       ) : (
         <button type="button" className="stock-daily-toggle" aria-expanded={open} onClick={onToggle}>
           {open ? TEXT.dailyClose : TEXT.dailyOpen}
         </button>
       )}
-      {(open || panel) && (
+      {(open || panel || inTab) && (
         <div className="stock-daily-scroll">
           <table className="stock-daily-table">
             <caption className="sim-sr">{TEXT.dailyCaption}</caption>

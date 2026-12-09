@@ -122,6 +122,13 @@ class DailyFileCache:
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return None
 
+    def peek(self, source: str, ref: Ref) -> list[Ohlcv] | None:
+        """신선한 파일만 읽는다(받지 않음, 외부 호출 0). 없거나 낡으면 None (D134 종목 표 전날 종가)."""
+        cached = self._read(self.path(source, ref))
+        if cached is None or cached[0] < last_cutoff(ref.scope, self.now(), source):
+            return None
+        return cached[1]
+
     def daily(self, source: str, feed: DailyFeed, ref: Ref) -> list[Ohlcv]:
         key = (source, ref.scope, ref.code)
         path = self.path(source, ref)

@@ -144,6 +144,33 @@ class FxRate:
     at: datetime
 
 
+@dataclass(frozen=True)
+class Level:
+    """호가 한 단계 (S12e, D124). 수량은 Decimal(미국 소수 수량 가능)."""
+
+    price: Decimal
+    volume: Decimal
+
+
+@dataclass(frozen=True)
+class Book:
+    """호가. asks 낮은 가격순, bids 높은 가격순(응답 그대로). 시각이 없으면 None."""
+
+    at: datetime | None
+    currency: Currency
+    asks: list[Level]
+    bids: list[Level]
+
+
+@dataclass(frozen=True)
+class Tick:
+    """체결 한 건. 매수·매도 구분은 응답에 없어 두지 않는다."""
+
+    at: datetime
+    price: Decimal
+    volume: Decimal
+
+
 # ---- 기능 (capability = Protocol 클래스 자체, D107) ------------------------------------
 
 class ListingFeed(Protocol):
@@ -188,8 +215,111 @@ class FxFeed(Protocol):
     def rate(self, pair: str, at: datetime | None = None) -> FxRate: ...
 
 
+@dataclass(frozen=True)
+class ProgramDay:
+    """프로그램매매 하루 (S12f, D125). 주식 수, 순매수 = 매수 − 매도(응답 값 그대로)."""
+
+    day: date
+    arb_buy: int | None
+    arb_sell: int | None
+    arb_net: int | None
+    non_buy: int | None
+    non_sell: int | None
+    non_net: int | None
+
+
+@dataclass(frozen=True)
+class ShortDay:
+    """공매도 하루. 금액 원, 비중은 소수(0.00787 = 0.787%), 분모 없는 날 None."""
+
+    day: date
+    volume: int | None
+    amount: int | None
+    volume_rate: Decimal | None
+    amount_rate: Decimal | None
+
+
+@dataclass(frozen=True)
+class CreditSide:
+    """신용융자 또는 신용대주 한쪽. 수량 주, 비율 소수(잔고율·공여율)."""
+
+    new: int | None
+    repaid: int | None
+    balance: int | None
+    balance_rate: Decimal | None
+    supply_rate: Decimal | None
+
+
+@dataclass(frozen=True)
+class CreditDay:
+    """신용 하루. 그날 한쪽 데이터만 있으면 다른 쪽 None(응답 그대로)."""
+
+    day: date
+    margin: CreditSide | None
+    stock_loan: CreditSide | None
+
+
+@dataclass(frozen=True)
+class LendingDay:
+    """대차 하루. 수량 주, 잔고 금액 원."""
+
+    day: date
+    executed: int | None
+    repaid: int | None
+    balance: int | None
+    balance_amount: int | None
+
+
+class ActivityFeed(Protocol):
+    """일별 동향 4종 (S12f, D125). 국내만, 최신 먼저(응답 순서)."""
+
+    def program(self, ref: Ref, count: int) -> list[ProgramDay]: ...
+
+    def short_selling(self, ref: Ref, count: int) -> list[ShortDay]: ...
+
+    def credit(self, ref: Ref, count: int) -> list[CreditDay]: ...
+
+    def lending(self, ref: Ref, count: int) -> list[LendingDay]: ...
+
+
+@dataclass(frozen=True)
+class Sector:
+    """섹터 한 칸 (S12g, D126). depth 0 대분류 · 1 중분류 · 2 소분류, parent = 상위 섹터 id(대분류 None)."""
+
+    id: str
+    name: str
+    depth: int
+    parent: str | None
+
+
+@dataclass(frozen=True)
+class SectorMember:
+    """섹터 구성 종목 한 줄(우리 코드). 시가총액 통화 = 응답 currency(미국도 원화 환산으로 옴)."""
+
+    code: str
+    name: str
+    market_cap: Decimal | None
+    currency: Currency
+
+
+class SectorFeed(Protocol):
+    """섹터 목록·구성 (S12g, D126). 순위·요약·ETF는 없다."""
+
+    def sectors(self) -> list[Sector]: ...
+
+    def members(self, sector_id: str, market: Market) -> list[SectorMember]: ...  # 응답 순서(시가총액 내림차순) 그대로
+
+
+class DepthFeed(Protocol):
+    """호가·최근 체결 (S12e, D124). 주문과 이어지는 것은 없다(D97)."""
+
+    def book(self, ref: Ref) -> Book: ...
+
+    def ticks(self, ref: Ref, count: int) -> list[Tick]: ...  # 최신 먼저(응답 순서)
+
+
 CAPABILITIES: tuple[type, ...] = (ListingFeed, StockInfoFeed, QuoteFeed, DailyFeed, MinuteFeed, RankingFeed,
-                                  InvestorFlowFeed, SessionFeed, LimitsFeed, FxFeed)
+                                  InvestorFlowFeed, SessionFeed, LimitsFeed, FxFeed, DepthFeed, ActivityFeed, SectorFeed)
 
 
 class Provider(Protocol):

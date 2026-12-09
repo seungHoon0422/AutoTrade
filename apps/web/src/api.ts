@@ -388,6 +388,8 @@ export interface StockChart {
   low: PricePoint;
   change: number;
   change_pct: number;
+  /** 일·주·월: 끝 묶음에 들어간 마지막 일봉 (S12c, D122의 chart.today — 분봉의 today(불리언)와 겹쳐 이름만 다름). mergeLive가 지금 값으로 끝 묶음을 고칠 때 뺄 몫 */
+  today_bar?: Candle | null;
 }
 
 /** 하루 시세 (마지막 날, 일별 시세 한 줄) */
@@ -603,6 +605,8 @@ export interface Board {
   as_of: string | null;
   /** 받기 실패로 직전 값을 보여 주는 중 */
   stale: boolean;
+  /** 국내: 전날 정규장 종가를 아직 못 받은 행이 있음(그 행 등락률 null, D134) → 장 밖이어도 곧 다시 부름 */
+  pending?: boolean;
   currency: "KRW" | "USD";
   /** 거래대금·시가총액 통화. 미국도 토스 순위 응답이 원화 환산이면 KRW (S11f) */
   amount_currency: "KRW" | "USD" | null;
@@ -623,12 +627,22 @@ export async function getBoard(market: Market, sort: BoardSort): Promise<Board> 
   throw new Error(`GET /api/board ${res.status}`);
 }
 
-/** 미리보기 3개월 일봉 [날짜, 시, 고, 저, 종]. 표에 없는 코드·시세 실패 → null. 5초 넘으면 throw */
+/** 미리보기 (D101·D123): 상세 머리와 같은 함수·캐시 값. 표에 없는 코드·시세 실패 → null. 5초 넘으면 throw */
 export interface BoardPreview {
   code: string;
   name: string;
   decimals: number;
+  currency: "KRW" | "USD";
+  /** 3개월 일봉 [날짜, 시, 고, 저, 종] (오늘 봉 포함) */
   bars: [string, number, number, number, number][];
+  /** 52주 최고·최저 (일봉 고가·저가, D81) */
+  w52: { high: PricePoint; low: PricePoint };
+  /** 발행주식수(상세 종목 정보와 같은 그날 캐시, 국내는 없으면 목록 값). × 지금 가격 = 시가총액 */
+  shares: number | null;
+  /** 거래대금 (D102) */
+  amount: { value: number; date: string } | null;
+  /** 지금 가격 패널(상세 /live와 같은 캐시) */
+  live: Panel<Live>;
 }
 
 export async function getBoardPreview(market: Market, code: string): Promise<BoardPreview | null> {
@@ -675,6 +689,8 @@ export interface Live {
   /** 환율은 null */
   session: Session | null;
   decimals: number;
+  /** /live?tail= 일 때만 (S12c, D122): 그 시각 이후 1일 분봉(tail 봉 포함). 다른 날이면 그날 전부. 분봉 없음 → null */
+  minutes?: { day: string; today: boolean; bars: Candle[] } | null;
 }
 
 export type StockKind = "stock" | "etf" | "etn" | "reit" | "dr" | "fund" | "other";
@@ -719,9 +735,11 @@ async function getPanel<T>(path: string, key: string): Promise<Panel<T> | null> 
   throw new Error(`GET ${path} ${res.status}`);
 }
 
-/** 종목 지금 값. 목록에 없는 종목 → null. 그 밖(서버 꺼짐·5xx)은 throw */
-export function getStockLive(market: Market, code: string): Promise<Panel<Live> | null> {
-  return getPanel(`/api/stocks/${market}/${encodeURIComponent(code)}/live`, "live");
+/** 종목 지금 값. 목록에 없는 종목 → null. 그 밖(서버 꺼짐·5xx)은 throw.
+ * tail = 1일 차트 마지막 분봉 시각(ISO) → 같은 응답에 분봉 꼬리 (S12c) */
+export function getStockLive(market: Market, code: string, tail?: string | null): Promise<Panel<Live> | null> {
+  const q = tail ? `?tail=${encodeURIComponent(tail)}` : "";
+  return getPanel(`/api/stocks/${market}/${encodeURIComponent(code)}/live${q}`, "live");
 }
 
 export function getStockInfo(market: Market, code: string): Promise<Panel<StockInfo> | null> {
@@ -737,4 +755,117 @@ export async function getMarketLive(codes: string[]): Promise<Record<string, Pan
   const res = await request(`/api/market/live?codes=${codes.map(encodeURIComponent).join(",")}`, {}, LIVE_TIMEOUT_MS);
   if (res.ok) return ((await res.json()) as { items: Record<string, Panel<Live>> }).items;
   throw new Error(`GET /api/market/live ${res.status}`);
+}
+
+/* ---- S12 상세 오른쪽 패널 (D124~D126) ---- */
+
+/** 호가 한 단계. 수량은 미국이면 소수일 수 있음 */
+export interface BookLevel {
+  price: number;
+  volume: number;
+}
+
+/** 호가·최근 체결 (S12e, D124). asks 낮은 가격순, bids 높은 가격순(응답 그대로). 체결만 실패하면 trades null */
+export interface Book {
+  at: string | null;
+  asks: BookLevel[];
+  bids: BookLevel[];
+  trades: { at: string; price: number; volume: number }[] | null;
+  session: Session | null;
+  decimals: number;
+}
+
+export function getStockBook(market: Market, code: string): Promise<Panel<Book> | null> {
+  return getPanel(`/api/stocks/${market}/${encodeURIComponent(code)}/book`, "book");
+}
+
+/** 일별 동향 한 줄 공통 (S12f, D125): 잠정 = 기록 날짜가 국내 오늘 */
+export interface FlowRowBase {
+  date: string;
+  provisional: boolean;
+}
+
+export interface ProgramRow extends FlowRowBase {
+  arb_buy: number | null;
+  arb_sell: number | null;
+  arb_net: number | null;
+  non_buy: number | null;
+  non_sell: number | null;
+  non_net: number | null;
+}
+
+/** 비중은 %(응답 ×100 소수 2자리) */
+export interface ShortRow extends FlowRowBase {
+  volume: number | null;
+  amount: number | null;
+  volume_rate: number | null;
+  amount_rate: number | null;
+}
+
+export interface CreditSide {
+  new: number | null;
+  repaid: number | null;
+  balance: number | null;
+  /** % 소수 2자리 */
+  balance_rate: number | null;
+  supply_rate: number | null;
+}
+
+/** 그날 한쪽만 있으면 다른 쪽 null */
+export interface CreditRow extends FlowRowBase {
+  margin: CreditSide | null;
+  stock_loan: CreditSide | null;
+}
+
+export interface LendingRow extends FlowRowBase {
+  executed: number | null;
+  repaid: number | null;
+  balance: number | null;
+  balance_amount: number | null;
+}
+
+export interface Activity {
+  program: Panel<{ rows: ProgramRow[] }>;
+  short: Panel<{ rows: ShortRow[] }>;
+  credit: Panel<{ rows: CreditRow[] }>;
+  lending: Panel<{ rows: LendingRow[] }>;
+}
+
+export async function getStockActivity(market: Market, code: string): Promise<Activity | null> {
+  const path = `/api/stocks/${market}/${encodeURIComponent(code)}/activity`;
+  const res = await request(path, {}, LIVE_TIMEOUT_MS);
+  if (res.ok) return ((await res.json()) as { activity: Activity | null }).activity;
+  throw new Error(`GET ${path} ${res.status}`);
+}
+
+/** 섹터 목록 한 줄 (S12g, D126). 순번 없음. listed = 우리 목록에 있음(링크·가격은 그때만) */
+export interface SectorRow {
+  code: string;
+  name: string;
+  market_cap: number | null;
+  /** 응답 통화(미국도 원화 환산으로 옴) */
+  cap_currency: "KRW" | "USD" | null;
+  me: boolean;
+  listed: boolean;
+  price: number | null;
+}
+
+export interface SectorGroup {
+  /** 대 › 중 › 소 */
+  path: { id: string; name: string }[];
+  total: number;
+  rows: SectorRow[];
+}
+
+/** 섹터 패널. 안 속하면 groups [] (탭 숨김) */
+export interface Sectors {
+  saved_on: string;
+  groups: SectorGroup[];
+  price_at: string | null;
+  price_currency: "KRW" | "USD" | null;
+  decimals: number;
+}
+
+export function getStockSectors(market: Market, code: string, prices = false): Promise<Panel<Sectors> | null> {
+  return getPanel(`/api/stocks/${market}/${encodeURIComponent(code)}/sectors${prices ? "?prices=1" : ""}`, "sectors");
 }

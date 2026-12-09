@@ -1,6 +1,7 @@
 /** 종목·지수 화면의 숫자 부분 (S9a·S9b·S10c·S11).
  * 1280 미만: 머리(가격·전날 대비·4줄) → 툴바·차트 → 시세 표 → (관계 줄) → 일별 시세(펼치기) → 투자자별 매매.
  * 1280 이상: 머리는 StockHead(Page h1 자리) → [차트 열 | 오른쪽 패널(관계 줄 + 일별 시세 + 투자자별 매매)]. 시세 표 없음.
+ * 종목(S12e~g): panel(탭 4개: 일별 시세·호가·동향·섹터)이 일별 시세·투자자별 매매 자리를 대신한다. 1280 미만은 시세 표 아래.
  * 폭이 1280을 넘나들어도 StockChart는 같은 자리에 남아 새로 만들지 않는다(옵션·메뉴 상태 유지, 높이만 바뀜). */
 import type { ReactNode } from "react";
 import type { InfoItem } from "./InfoLine";
@@ -30,9 +31,11 @@ interface QuoteBodyProps {
   investors?: ReactNode;
   /** 오늘 진행 중인 봉의 날짜(장 중 표시). 없으면 null */
   liveDay?: string | null;
+  /** 종목만(S12e~g): 패널 탭 + 고른 탭 내용. 있으면 일별 시세·투자자별 매매 대신 */
+  panel?: ReactNode;
 }
 
-export default function QuoteBody({ data, money, q, relation, wide, line4, cap = null, info = [], investors, liveDay = null }: QuoteBodyProps) {
+export default function QuoteBody({ data, money, q, relation, wide, line4, cap = null, info = [], investors, liveDay = null, panel }: QuoteBodyProps) {
   return (
     <>
       {!wide && <QuoteHead data={data} money={money} line4={line4} />}
@@ -58,15 +61,20 @@ export default function QuoteBody({ data, money, q, relation, wide, line4, cap =
           />
           {!wide && <QuoteTable data={data} money={money} cap={cap} info={info} />}
           {!wide && relation}
-          {!wide && <DailyTable decimals={data.decimals} days={data.days} open={q.dailyOpen} onToggle={q.toggleDaily} liveDay={liveDay} />}
-          {!wide && investors}
+          {!wide && panel}
+          {!wide && !panel && <DailyTable decimals={data.decimals} days={data.days} open={q.dailyOpen} onToggle={q.toggleDaily} liveDay={liveDay} />}
+          {!wide && !panel && investors}
         </div>
         {wide && (
           <aside className="quote-panel">
             <div className="quote-panel-inner">
               {relation}
-              <DailyTable decimals={data.decimals} days={data.days} open onToggle={q.toggleDaily} panel liveDay={liveDay} />
-              {investors}
+              {panel ?? (
+                <>
+                  <DailyTable decimals={data.decimals} days={data.days} open onToggle={q.toggleDaily} panel liveDay={liveDay} />
+                  {investors}
+                </>
+              )}
             </div>
           </aside>
         )}

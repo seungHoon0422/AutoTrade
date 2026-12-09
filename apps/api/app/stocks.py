@@ -23,7 +23,7 @@ from zoneinfo import ZoneInfo
 from . import backtest, board, chart, guardrails, runs
 from .listing import CODE_RE, Listed, ListingSource, Market, find
 from .providers.base import (
-    OPEN_PHASES, FxFeed, InvestorFlowFeed, LimitsFeed, MinuteFeed, NotConnected, Ohlcv, ProviderError, QuoteFeed, Ref,
+    OPEN_PHASES, ActivityFeed, DepthFeed, FxFeed, InvestorFlowFeed, LimitsFeed, MinuteFeed, NotConnected, Ohlcv, ProviderError, QuoteFeed, Ref,
     Session, SessionFeed, StockInfoFeed, Unavailable, Unsupported,
 )
 from .providers.cache import local_today
@@ -171,6 +171,11 @@ CLOSED_TTL_MAX_S = 3600.0  # 장 밖: 다음 상태 바뀔 때까지, 길어도 
 NOTICE_TTL_S = 300.0  # 지정 사항 5분
 INVESTOR_TTL_S = 3600.0  # 투자자별 매매 1시간
 INVESTOR_DAYS = 20
+BOOK_TTL_S = 4.0  # 호가·체결 장중 (S12e, D124: 프론트 5초)
+TRADES_COUNT = 20
+ACTIVITY_TTL_S = 3600.0  # 일별 동향 4종 1시간 (S12f, D125: 투자자별 매매와 같게)
+ACTIVITY_DAYS = 20
+ACTIVITY_KINDS = ("program", "short", "credit", "lending")
 HIDDEN_NOTICES = ("VI_",)  # VI는 실시간이라 안 보임 (D116)
 DEC_OF = {"kr": 0, "us": 2, "kr_index": 2, "us_index": 2, "fx": 2}
 
@@ -208,7 +213,7 @@ def _iso(t: datetime | None) -> str | None:
     return None if t is None else t.astimezone(KST).isoformat()
 
 
-def _until(registry: Registry, t: datetime | None, cap: float = CLOSED_TTL_MAX_S) -> float:
+def until(registry: Registry, t: datetime | None, cap: float = CLOSED_TTL_MAX_S) -> float:
     if t is None:
         return cap
     return max(1.0, min(cap, (t - registry.now()).total_seconds()))
@@ -230,7 +235,7 @@ def session(registry: Registry, src: str, market: str) -> Session | None:
     except ProviderError as e:
         log.info("session unavailable %s/%s: %s", src, market, e)
         return _last(key)
-    return _put(key, s, _until(registry, s.next_change))
+    return _put(key, s, until(registry, s.next_change))
 
 
 def session_json(registry: Registry, src: str, market: str) -> dict[str, Any] | None:
@@ -248,12 +253,35 @@ def _bar_json(b: Ohlcv, dec: int, price: Decimal | None = None) -> dict[str, Any
             "low": chart.round_price(dec, low), "close": chart.round_price(dec, close), "volume": b.volume}
 
 
+def today_of(registry: Registry, scope: str, sess: Session | None) -> date:
+    """전날 종가를 가를 "오늘" = 장 운영 날짜, 모르면 현지 오늘. 상세 머리·미리보기·종목 표 공용 (D134)."""
+    return sess.day if sess is not None else local_today(scope, registry.now())
+
+
+def prev_bar(bars: list[Ohlcv], today: date) -> Ohlcv | None:
+    """전날 종가 봉 = 오늘 전 마지막 일봉(정규장 종가). 상세 머리·미리보기(live)·종목 표가 같이 쓴다 (D134)."""
+    return next((b for b in reversed(bars) if b.t < today), None)  # type: ignore[operator]
+
+
+def prev_close(registry: Registry, src: str, r: Ref, today: date) -> Decimal | None:
+    """종목 표 행의 전날 정규장 종가 (D134): 상세 머리와 같은 출처(경로표 일봉)·같은 봉 고르기(prev_bar).
+    완성 일봉 파일 캐시가 신선하면 그 파일(외부 호출 0), 아니면 recent_daily 1회(상세 머리와 같은 10초 메모리).
+    출처가 다르면(D111) Unsupported. 전날 봉이 없으면(상장 첫날 등) None."""
+    name, bars = registry.fresh_daily(r)
+    if bars is None or prev_bar(bars, today) is None:
+        name, bars = registry.recent_daily(r)
+    if name != src:
+        raise Unsupported(f"{name} != {src}")
+    b = prev_bar(bars, today)
+    return None if b is None else b.close
+
+
 def _quote_live(registry: Registry, src: str, r: Ref, sess: Session | None) -> tuple[dict[str, Any], str | None]:
     dec = DEC_OF[r.scope]
     q = registry.of(src, QuoteFeed, r.scope).quotes([r]).get(r)
     if q is None:
         raise Unavailable(f"{r.code}: no quote")
-    today = sess.day if sess is not None else local_today(r.scope, registry.now())
+    today = today_of(registry, r.scope, sess)
     bars: list[Ohlcv] = []
     try:
         name, bars = registry.recent_daily(r)
@@ -261,7 +289,7 @@ def _quote_live(registry: Registry, src: str, r: Ref, sess: Session | None) -> t
             bars = []
     except ProviderError as e:
         log.info("recent bars unavailable %s: %s", r.code, e)
-    prev = next((b for b in reversed(bars) if b.t < today), None)  # type: ignore[operator]
+    prev = prev_bar(bars, today)
     bar = bars[-1] if bars and bars[-1].t >= today else None  # type: ignore[operator]
     price = chart.round_price(dec, q.last)
     change, pct = (None, None)
@@ -335,7 +363,7 @@ def live(registry: Registry, r: Ref) -> dict[str, Any]:
         else:
             sess = session(registry, src, market) if market else None
             data, as_of = _quote_live(registry, src, r, sess)
-            ttl = LIVE_TTL_S if sess is None or sess.phase in OPEN_PHASES else _until(registry, sess.next_change)
+            ttl = LIVE_TTL_S if sess is None or sess.phase in OPEN_PHASES else until(registry, sess.next_change)
     except ProviderError as e:
         log.info("live unavailable %s/%s: %s", r.scope, r.code, e)
         last = _last(key)
@@ -354,9 +382,85 @@ def checked(listing: ListingSource, market: Market, code: str) -> Listed | None:
     return find(listing, market, code)
 
 
-def stock_live(listing: ListingSource, registry: Registry, market: Market, code: str) -> dict[str, Any] | None:
+def stock_live(listing: ListingSource, registry: Registry, market: Market, code: str,
+               tail: datetime | None = None) -> dict[str, Any] | None:
+    """지금 가격 패널. tail이 있으면(1일 화면) 같은 응답에 분봉 꼬리 data.minutes (S12c, D122). 캐시된 패널은 안 고침."""
     listed = checked(listing, market, code)
-    return None if listed is None else live(registry, ref(listed))
+    if listed is None:
+        return None
+    p = live(registry, ref(listed))
+    if tail is None or p["state"] != "ok" or p["data"] is None:
+        return p
+    try:
+        minutes = minutes_tail(registry, ref(listed), tail)
+    except ProviderError as e:
+        log.info("minutes tail unavailable %s/%s: %s", market, code, e)
+        minutes = None
+    return {**p, "data": {**p["data"], "minutes": minutes}}
+
+
+def _info_cached(registry: Registry, src: str, feed: StockInfoFeed, r: Ref) -> Any:
+    """종목 정보 그날 메모리(상세 info·미리보기 시가총액이 같은 키, D123). 실패 → None(캐시 안 함)."""
+    ikey = ("info", src, registry.owner(src), r, local_today(r.scope, registry.now()))
+    got = _get(ikey)
+    if got is not None:
+        return got
+    try:
+        got = feed.info([r]).get(r)
+    except ProviderError as e:
+        log.info("info unavailable %s/%s: %s", r.scope, r.code, e)
+        return None
+    return None if got is None else _put(ikey, got, 86400)
+
+
+def caps_now(listing: ListingSource, registry: Registry, market: Market, prices: dict[str, Decimal]) -> dict[str, int | None]:
+    """여러 종목 시가총액 = 발행주식수 × 지금 가격 (D131, 섹터 목록: 상세 머리와 같은 식). 발행주식수는 shares_of와 같은
+    그날 캐시 키, 캐시에 없는 것만 `/stocks` 일괄(200개씩) 1번. 못 받으면 국내 목록 값(D84), 미국 None → None."""
+    out: dict[str, int | None] = {}
+    for code, n in _shares_many(listing, registry, market, list(prices)).items():
+        out[code] = None if not n else int((n * prices[code]).to_integral_value())
+    return out
+
+
+def _shares_many(listing: ListingSource, registry: Registry, market: Market, codes: list[str]) -> dict[str, int | None]:
+    refs = [Ref(market, c) for c in dict.fromkeys(codes)]
+    got: dict[Ref, Any] = {}
+    try:
+        src, feed = registry.get(StockInfoFeed, market)
+    except (NotConnected, Unsupported):
+        src = feed = None
+    if feed is not None:
+        day = local_today(market, registry.now())
+        keys = {r: ("info", src, registry.owner(src), r, day) for r in refs}
+        got = {r: _get(k) for r, k in keys.items() if _get(k) is not None}
+        missing = [r for r in refs if r not in got]
+        if missing:
+            try:
+                fetched = feed.info(missing)
+            except ProviderError as e:
+                log.info("info batch unavailable %s: %s", market, e)
+                fetched = {}
+            for r, x in fetched.items():
+                got[r] = _put(keys[r], x, 86400)
+    out: dict[str, int | None] = {}
+    for r in refs:
+        x = got.get(r)
+        out[r.code] = int(x.shares) if x is not None and x.shares else market_cap(listing, market, r.code, 0)["shares"]
+    return out
+
+
+def shares_of(listing: ListingSource, registry: Registry, listed: Listed) -> int | None:
+    """발행주식수 (D123): 상세 종목 정보와 같은 그날 캐시(없으면 하루 1회 `/stocks`). 못 받으면 국내 목록 값(D84), 미국 None.
+    화면이 × 지금 가격 = 시가총액(상세 머리와 같은 식)."""
+    r = ref(listed)
+    try:
+        src, feed = registry.get(StockInfoFeed, r.scope)
+        got = _info_cached(registry, src, feed, r)
+    except (NotConnected, Unsupported):
+        got = None
+    if got is not None and got.shares:
+        return int(got.shares)
+    return market_cap(listing, listed["market"], listed["code"], 0)["shares"]
 
 
 def info(listing: ListingSource, registry: Registry, market: Market, code: str) -> dict[str, Any] | None:
@@ -374,17 +478,9 @@ def info(listing: ListingSource, registry: Registry, market: Market, code: str) 
         return panel("unsupported")
     owner = registry.owner(src)
     today = local_today(market, registry.now())
-    ikey = ("info", src, owner, r, today)
-    got = _get(ikey)
+    got = _info_cached(registry, src, feed, r)
     if got is None:
-        try:
-            got = feed.info([r]).get(r)
-        except ProviderError as e:
-            log.info("info unavailable %s/%s: %s", market, code, e)
-            got = None
-        if got is None:
-            return panel("unavailable", src)
-        _put(ikey, got, 86400)
+        return panel("unavailable", src)
     dec = DECIMALS[market]
     limits = None
     if market == "kr":
@@ -448,16 +544,127 @@ def investors(listing: ListingSource, registry: Registry, market: Market, code: 
     return _put(key, panel("ok", src, data={"rows": rows}), INVESTOR_TTL_S)
 
 
-def minute_chart(registry: Registry, r: Ref, dec: int) -> dict[str, Any]:
-    """1일 차트(분봉, S11d). 장 전·휴장이면 직전 거래일. 오늘 분봉이 아직 없으면 직전 거래일.
-    state = ok | not_connected | unsupported | unavailable (D112 상태를 차트 칸 안에)."""
-    shell: dict[str, Any] = {"range": "1d", "interval": "min", "bars": [], "from": 0}
+def _qty(v: Decimal) -> int | float:
+    """수량: 정수면 정수, 아니면(미국 소수 수량) 그대로 (D124)."""
+    return int(v) if v == v.to_integral_value() else float(v)
+
+
+def book(listing: ListingSource, registry: Registry, market: Market, code: str) -> dict[str, Any] | None:
+    """호가·최근 체결 패널 (S12e, D124): 단계별 가격·잔량(응답 순서), 체결 20건(최신 먼저), 기준 시각, 장 상태.
+    장중 4초·장 밖 다음 상태 바뀔 때까지 메모리. 체결만 실패하면 trades null. 잔량 합계·비율은 내지 않는다."""
+    listed = checked(listing, market, code)
+    if listed is None:
+        return None
+    r = ref(listed)
+    try:
+        src, feed = registry.get(DepthFeed, r.scope)
+    except NotConnected:
+        return panel("not_connected")
+    except Unsupported:
+        return panel("unsupported")
+    key = ("book", src, registry.owner(src), r)
+    got = _get(key)
+    if got is not None:
+        return got
+    sess = session(registry, src, market)
+    try:
+        b = feed.book(r)
+    except ProviderError as e:
+        log.info("book unavailable %s/%s: %s", market, code, e)
+        last = _last(key)
+        return {**last, "stale": True} if last is not None else panel("unavailable", src)
+    try:
+        ticks: list[Any] | None = feed.ticks(r, TRADES_COUNT)
+    except ProviderError as e:
+        log.info("trades unavailable %s/%s: %s", market, code, e)
+        ticks = None
+    dec = DECIMALS[market]
+
+    def levels(rows: list[Any]) -> list[dict[str, Any]]:
+        return [{"price": chart.round_price(dec, x.price), "volume": _qty(x.volume)} for x in rows]
+
+    data = {
+        "at": _iso(b.at),
+        "asks": levels(b.asks),
+        "bids": levels(b.bids),
+        "trades": None if ticks is None else [
+            {"at": _iso(t.at), "price": chart.round_price(dec, t.price), "volume": _qty(t.volume)} for t in ticks],
+        "session": session_json(registry, src, market),
+        "decimals": dec,
+    }
+    ttl = BOOK_TTL_S if sess is None or sess.phase in OPEN_PHASES else until(registry, sess.next_change)
+    return _put(key, panel("ok", src, _iso(b.at), False, data), ttl)
+
+
+def _rate(v: Decimal | None) -> float | None:
+    """비율 소수 → % 소수 2자리 (응답에서 ×100, D125)."""
+    return None if v is None else chart.round_price(2, v * 100)
+
+
+def _credit_side(x: Any) -> dict[str, Any] | None:
+    if x is None:
+        return None
+    return {"new": x.new, "repaid": x.repaid, "balance": x.balance, "balance_rate": _rate(x.balance_rate),
+            "supply_rate": _rate(x.supply_rate)}
+
+
+def _activity_rows(kind: str, feed: Any, r: Ref, today: date) -> list[dict[str, Any]]:
+    """기록 한 종류 → 줄(최신 먼저, 응답 순서). 잠정 = 기록 날짜가 국내 오늘(응답에 잠정 칸이 없어 날짜로만, D125)."""
+    def head(day: date) -> dict[str, Any]:
+        return {"date": day.isoformat(), "provisional": day == today}
+
+    if kind == "program":
+        return [{**head(d.day), "arb_buy": d.arb_buy, "arb_sell": d.arb_sell, "arb_net": d.arb_net,
+                 "non_buy": d.non_buy, "non_sell": d.non_sell, "non_net": d.non_net}
+                for d in feed.program(r, ACTIVITY_DAYS)]
+    if kind == "short":
+        return [{**head(d.day), "volume": d.volume, "amount": d.amount, "volume_rate": _rate(d.volume_rate),
+                 "amount_rate": _rate(d.amount_rate)} for d in feed.short_selling(r, ACTIVITY_DAYS)]
+    if kind == "credit":
+        return [{**head(d.day), "margin": _credit_side(d.margin), "stock_loan": _credit_side(d.stock_loan)}
+                for d in feed.credit(r, ACTIVITY_DAYS)]
+    return [{**head(d.day), "executed": d.executed, "repaid": d.repaid, "balance": d.balance,
+             "balance_amount": d.balance_amount} for d in feed.lending(r, ACTIVITY_DAYS)]
+
+
+def activity(listing: ListingSource, registry: Registry, market: Market, code: str) -> dict[str, Any] | None:
+    """일별 동향 4종 (S12f, D125): {program, short, credit, lending} 각각 D112 패널(따로 실패). 최근 20일, 1시간 메모리.
+    미국 = 경로표에서 unsupported(외부 호출 0). 합계·평균·요약은 내지 않는다."""
+    listed = checked(listing, market, code)
+    if listed is None:
+        return None
+    r = ref(listed)
+    try:
+        src, feed = registry.get(ActivityFeed, r.scope)
+    except NotConnected:
+        return {k: panel("not_connected") for k in ACTIVITY_KINDS}
+    except Unsupported:
+        return {k: panel("unsupported") for k in ACTIVITY_KINDS}
+    today = local_today("kr", registry.now())
+    out: dict[str, Any] = {}
+    for kind in ACTIVITY_KINDS:
+        key = ("activity", kind, src, registry.owner(src), r)
+        got = _get(key)
+        if got is None:
+            try:
+                got = _put(key, panel("ok", src, data={"rows": _activity_rows(kind, feed, r, today)}), ACTIVITY_TTL_S)
+            except ProviderError as e:
+                log.info("activity %s unavailable %s/%s: %s", kind, market, code, e)
+                last = _last(key)
+                got = {**last, "stale": True} if last is not None else panel("unavailable", src)
+        out[kind] = got
+    return out
+
+
+def _minute_bars(registry: Registry, r: Ref) -> tuple[str, list[Ohlcv], date | None, date | None, bool]:
+    """1일 분봉 (S11d): (상태, 봉, 그 거래일, 오늘, stale). 장 전·휴장이면 직전 거래일, 오늘 분봉이 아직 없으면 직전 거래일.
+    장중은 마지막 봉부터 이어 받기(메모리 10초). 상태 = ok | not_connected | unsupported | unavailable."""
     try:
         src, feed = registry.get(MinuteFeed, r.scope)
     except NotConnected:
-        return {**shell, "state": "not_connected"}
+        return "not_connected", [], None, None, False
     except Unsupported:
-        return {**shell, "state": "unsupported"}
+        return "unsupported", [], None, None, False
     market = market_of(r.scope) or "kr"
     sess = session(registry, src, market)
     today = sess.day if sess is not None else local_today(r.scope, registry.now())
@@ -480,18 +687,43 @@ def minute_chart(registry: Registry, r: Ref, dec: int) -> dict[str, Any]:
             except ProviderError as e:
                 log.info("minutes unavailable %s/%s: %s", r.scope, r.code, e)
                 if old:
-                    return _minute_view(dec, old, day, today, stale=True)
-                return {**shell, "state": "unavailable"}
+                    return "ok", old, day, today, True
+                return "unavailable", [], None, None, False
             _put(key, bars, LIVE_TTL_S if (open_now and day == today) else CLOSED_TTL_MAX_S)
         if bars:
-            return _minute_view(dec, bars, day, today)
-    return {**shell, "state": "unavailable"}
+            return "ok", bars, day, today, False
+    return "unavailable", [], None, None, False
+
+
+def minute_chart(registry: Registry, r: Ref, dec: int) -> dict[str, Any]:
+    """1일 차트(분봉, S11d). state = ok | not_connected | unsupported | unavailable (D112 상태를 차트 칸 안에)."""
+    shell: dict[str, Any] = {"range": "1d", "interval": "min", "bars": [], "from": 0}
+    state, bars, day, today, stale = _minute_bars(registry, r)
+    if state != "ok":
+        return {**shell, "state": state}
+    return _minute_view(dec, bars, day, today, stale=stale)  # type: ignore[arg-type]
+
+
+def _kst_candles(dec: int, bars: list[Ohlcv]) -> list[chart.Candle]:
+    local = [Ohlcv(b.t.astimezone(KST), b.open, b.high, b.low, b.close, b.volume) for b in bars]  # type: ignore[union-attr]
+    return chart.candles(local, dec)
+
+
+def minutes_tail(registry: Registry, r: Ref, tail: datetime) -> dict[str, Any] | None:
+    """1일 분봉 꼬리 (S12c, D122): /live?tail= 일 때만. 같은 분봉 캐시(이어 받기 10초)를 잘라 tail 시각 이후 봉
+    (tail 봉 포함 — 자라는 중이라 다시 옴). tail이 이 거래일 첫 봉보다 앞(다른 날)이면 그날 봉 전부. 분봉이 없으면 None."""
+    state, bars, day, today, _ = _minute_bars(registry, r)
+    if state != "ok" or not bars:
+        return None
+    if bars[0].t <= tail:  # type: ignore[operator]
+        bars = [b for b in bars if b.t >= tail]  # type: ignore[operator]
+    return {"day": day.isoformat(), "today": day == today,  # type: ignore[union-attr]
+            "bars": [list(c) for c in _kst_candles(DEC_OF[r.scope], bars)]}
 
 
 def _minute_view(dec: int, bars: list[Ohlcv], day: date, today: date, stale: bool = False) -> dict[str, Any]:
     """분봉 시각은 한국 시각으로 낸다(사용자 결정: 화면 시각 전부 한국 시각, 미국 날짜는 미국 거래일)."""
-    local = [Ohlcv(b.t.astimezone(KST), b.open, b.high, b.low, b.close, b.volume) for b in bars]  # type: ignore[union-attr]
-    return {**chart.minute_view(dec, chart.candles(local, dec)), "state": "ok", "day": day.isoformat(),
+    return {**chart.minute_view(dec, _kst_candles(dec, bars)), "state": "ok", "day": day.isoformat(),
             "today": day == today, "stale": stale}
 
 

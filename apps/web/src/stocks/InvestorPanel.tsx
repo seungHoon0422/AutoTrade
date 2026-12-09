@@ -87,12 +87,14 @@ function Bars({ row, year, mobile }: { row: InvestorRow; year: string; mobile: b
 interface InvestorPanelProps {
   panel: Panel<{ rows: InvestorRow[] }> | null;
   experience: Experience;
+  /** 동향 탭 첫 칩(S12f): 제목 줄 없음(칩이 대신) */
+  bare?: boolean;
 }
 
-export default function InvestorPanel({ panel, experience }: InvestorPanelProps) {
+export default function InvestorPanel({ panel, experience, bare = false }: InvestorPanelProps) {
   const mobile = useMedia(MOBILE);
   const [open, setOpen] = useState(experience === "expert");
-  const title = <h2 className="stock-daily-title">{TEXT.invTitle}</h2>;
+  const title = bare ? null : <h2 className="stock-daily-title">{TEXT.invTitle}</h2>;
   if (!panel) return <section className="inv">{title}</section>; // 불러오는 중: 제목만
   if (panel.state === "unsupported") return <Shell title={title} text={TEXT.unsupported} />;
   if (panel.state === "not_connected") return <Shell title={title} text={TEXT.invNotConnected} />;
