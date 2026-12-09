@@ -64,7 +64,8 @@ export default function ProposalPage() {
   /** 최근 실행의 규칙 번호(실행 없음 null). "돌려 보기" 판단용. 부가 정보라 모르면(undefined) 링크만 숨긴다 */
   const [ranVersion, setRanVersion] = useState<number | null | undefined>(undefined);
   const [action, setAction] = useState<ActionState>("idle");
-  /** 검증 응답 409 conditions_changed: 같은 화면에선 "검증"을 다시 보이지 않는다 */
+  /** 검증·승인 응답 409 conditions_changed: 같은 화면에선 "검증"·"승인"을 다시 보이지 않는다.
+   * 처음부터 조건이 다른 제안은 서버 플래그(proposal.same_conditions)로 판단한다 */
   const [conditionsChanged, setConditionsChanged] = useState(false);
   /** 검증 응답 503 prices_mismatch: 새로 고침 전까지 "검증"을 숨기고 불일치 줄 (L1e3) */
   const [pricesMismatch, setPricesMismatch] = useState(false);
@@ -220,6 +221,9 @@ export default function ProposalPage() {
     // 승인 뒤와 자동 적용 뒤는 열 제목이 바꾸기 전 / 바꾼 뒤
     const approved = proposal.status === "approved" || proposal.status === "auto_applied";
     const year = Number((evidence?.date ?? "").slice(0, 4));
+    // 열린 제안의 근거 실행 계산 조건이 지금과 다름: 거절만 남기고 옛 결과 숫자는 숨긴다 (옛 계산으로 규칙을 바꾸지 않게).
+    // 끝난 제안은 그때 기록이라 그대로 보인다
+    const changed = open && (conditionsChanged || proposal.same_conditions !== true);
     let actions = null;
     if (open) {
       const validated = proposal.validation !== null;
@@ -243,14 +247,14 @@ export default function ProposalPage() {
             {TEXT.validating}
           </p>
         );
+      } else if (changed) {
+        note = <p className="prop-note">{TEXT.conditionsChanged}</p>;
       } else if (pricesMismatch && !validated) {
         note = (
           <p className="prop-note" role="alert">
             {TEXT.pricesMismatch}
           </p>
         );
-      } else if (conditionsChanged && !validated) {
-        note = <p className="prop-note">{TEXT.conditionsChanged}</p>;
       } else if (!validated && !locked) {
         note = <p className="prop-note">{TEXT.validateNote(year)}</p>;
       } else if (proposal.status === "held" && !locked) {
@@ -259,12 +263,11 @@ export default function ProposalPage() {
       actions = (
         <>
           <div className="prop-buttons">
-            {validated ? (
+            {changed ? null : validated ? (
               <Button onClick={approve} disabled={locked}>
                 {TEXT.approve}
               </Button>
             ) : (
-              !conditionsChanged &&
               !pricesMismatch && (
                 <Button onClick={validate} disabled={locked}>
                   {TEXT.validate}
@@ -354,7 +357,7 @@ export default function ProposalPage() {
             <dt>{TEXT.rowRisk}</dt>
             <dd>{proposal.risk}</dd>
           </div>
-          {proposal.validation && (
+          {proposal.validation && !changed && (
             <CompareRow
               ref={resultRef}
               proposal={proposal}

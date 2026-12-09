@@ -185,8 +185,9 @@ def after_run(conn: sqlite3.Connection, user_id: int, run_id: int, source: Price
     return proposal_id
 
 
-def _to_proposal(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
-    """API 응답 Proposal (arch 6절). diff·generator·detail 원문은 넣지 않는다."""
+def _to_proposal(conn: sqlite3.Connection, row: sqlite3.Row, price_source: str | None = None) -> dict[str, Any]:
+    """API 응답 Proposal (arch 6절). diff·generator·detail 원문은 넣지 않는다.
+    price_source를 주면 same_conditions(근거 실행의 계산 조건 = 지금 조건인가)를 붙인다. 기준은 Run과 같다 (L1e3)."""
     event = conn.execute(
         """
         SELECT e.status, e.actor, e.created_at, h.version AS applied_version
@@ -200,7 +201,7 @@ def _to_proposal(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
     inputs = json.loads(row["inputs"])
     trades = json.loads(row["trades"])
     s = inputs["strategy"]
-    return {
+    proposal = {
         "id": row["id"],
         "created_at": row["created_at"],
         "base_version": row["base_version"],
@@ -222,6 +223,9 @@ def _to_proposal(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
         ],
         "validation": _validation(conn, row),
     }
+    if price_source is not None:
+        proposal["same_conditions"] = runs.same_conditions(inputs, price_source)
+    return proposal
 
 
 def _validation(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any] | None:
@@ -237,7 +241,7 @@ def _validation(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any] | 
             "proposed": {k: proposed[k] for k in keys}}
 
 
-def _get(conn: sqlite3.Connection, where: str, params: tuple) -> dict[str, Any] | None:
+def _get(conn: sqlite3.Connection, where: str, params: tuple, price_source: str | None = None) -> dict[str, Any] | None:
     row = conn.execute(
         f"""
         SELECT p.id, p.created_at, p.change, p.body, p.evidence_run_id, p.evidence_trades,
@@ -249,12 +253,12 @@ def _get(conn: sqlite3.Connection, where: str, params: tuple) -> dict[str, Any] 
         """,
         params,
     ).fetchone()
-    return None if row is None else _to_proposal(conn, row)
+    return None if row is None else _to_proposal(conn, row, price_source)
 
 
-def latest(conn: sqlite3.Connection, user_id: int) -> dict[str, Any] | None:
-    """가장 최근 제안 1건 (상태 무관), 없으면 None (D56)."""
-    return _get(conn, "p.user_id = ? ORDER BY p.id DESC LIMIT 1", (user_id,))
+def latest(conn: sqlite3.Connection, user_id: int, price_source: str | None = None) -> dict[str, Any] | None:
+    """가장 최근 제안 1건 (상태 무관), 없으면 None (D56). price_source는 _to_proposal과 같다."""
+    return _get(conn, "p.user_id = ? ORDER BY p.id DESC LIMIT 1", (user_id,), price_source)
 
 
 HISTORY_KEYS = ("id", "problem", "steps", "evidence", "validation")
@@ -266,7 +270,7 @@ def for_history(conn: sqlite3.Connection, user_id: int, proposal_id: int) -> dic
     return None if full is None else {k: full[k] for k in HISTORY_KEYS}
 
 
-def reject(conn: sqlite3.Connection, user_id: int, proposal_id: int) -> dict[str, Any]:
+def reject(conn: sqlite3.Connection, user_id: int, proposal_id: int, price_source: str | None = None) -> dict[str, Any]:
     """열린 제안 → rejected (user). 규칙은 그대로. ProposalNotFound / NotOpen."""
     current = _get(conn, "p.id = ? AND p.user_id = ?", (proposal_id, user_id))
     if current is None:
@@ -284,7 +288,7 @@ def reject(conn: sqlite3.Connection, user_id: int, proposal_id: int) -> dict[str
             )
     except sqlite3.IntegrityError:  # 동시 요청으로 이미 끝난 경우 (DB 제약이 한 번 더 막음)
         raise NotOpen() from None
-    return _get(conn, "p.id = ?", (proposal_id,))  # type: ignore[return-value]
+    return _get(conn, "p.id = ?", (proposal_id,), price_source)  # type: ignore[return-value]
 
 
 def _row(conn: sqlite3.Connection, user_id: int, proposal_id: int) -> sqlite3.Row:
@@ -333,7 +337,7 @@ def validate(conn: sqlite3.Connection, user_id: int, proposal_id: int, source: P
                                 json.loads(row["inputs"]), source)
     except sqlite3.IntegrityError:  # 동시 요청으로 먼저 생긴 경우 (runs_one_validation)
         raise AlreadyValidated() from None
-    return _get(conn, "p.id = ?", (proposal_id,))  # type: ignore[return-value]
+    return _get(conn, "p.id = ?", (proposal_id,), source.name)  # type: ignore[return-value]
 
 
 def _commit(
@@ -344,18 +348,22 @@ def _commit(
     by: Literal["user", "auto"],
     status: Literal["approved", "auto_applied"],
     detail: dict[str, Any],
+    price_source: str,
 ) -> dict[str, Any]:
     """검증 붙은 열린 제안 → 새 버전(source='proposal', meta.by) + 끝 상태 행. 수동 승인과 자동 적용이 같이 쓴다 (D57).
 
-    열림·검증 있음·기준 버전 = 지금(Stale) 확인 → _applied_files(check_change → apply_change → parse_strategy)
+    열림·근거 실행의 계산 조건 = 지금(ConditionsChanged, 옛 조건의 검증 숫자로 바꾸지 않게)·검증 있음·
+    기준 버전 = 지금(Stale) 확인 → _applied_files(check_change → apply_change → parse_strategy)
     → 한 트랜잭션: versions.append(다른 열린 제안 만료 포함) + proposal_events(status, actor=by, detail).
-    ProposalNotFound / NotOpen / NotValidated / Stale / StrategyError.
+    ProposalNotFound / NotOpen / runs.ConditionsChanged / NotValidated / Stale / StrategyError.
     """
     row = _row(conn, user_id, proposal_id)
-    current = _get(conn, "p.id = ?", (proposal_id,))
+    current = _get(conn, "p.id = ?", (proposal_id,), price_source)
     assert current is not None
     if current["status"] not in OPEN:
         raise NotOpen()
+    if not current["same_conditions"]:
+        raise runs.ConditionsChanged("conditions_key")
     if current["validation"] is None:
         raise NotValidated()
     now = versions.current(conn, user_id)
@@ -376,23 +384,31 @@ def _commit(
             )
     except sqlite3.IntegrityError:  # 동시 요청: 버전 번호 또는 끝 상태 충돌 → 롤백됨
         raise NotOpen() from None
-    return _get(conn, "p.id = ?", (proposal_id,))  # type: ignore[return-value]
+    return _get(conn, "p.id = ?", (proposal_id,), price_source)  # type: ignore[return-value]
 
 
-def approve(conn: sqlite3.Connection, user_id: int, proposal_id: int) -> dict[str, Any]:
+def approve(conn: sqlite3.Connection, user_id: int, proposal_id: int, price_source: str) -> dict[str, Any]:
     """사용자 승인 (D42·D54). 결과가 낮아도 막지 않는다(사용자 판단). 예외는 _commit과 같다."""
-    return _commit(conn, user_id, proposal_id, by="user", status="approved", detail={})
+    return _commit(conn, user_id, proposal_id, by="user", status="approved", detail={},
+                   price_source=price_source)
 
 
 def auto_apply(conn: sqlite3.Connection, user_id: int, proposal_id: int, source: PriceSource) -> None:
     """after_run 8단계에서만 부른다 (S5c.arch 1절). 예외를 밖으로 내지 않는다.
 
+    0. 근거 실행의 계산 조건이 지금과 다르면 아무것도 하지 않는다 (pending 그대로, 검증·이벤트 0)
     a. validate (수동 검증과 같은 함수). 실패하면 이벤트 없이 pending (D58)
     b. 비교 값은 DB에 저장된 근거·검증 실행 summary에서만 (D57)
     c. 스위치를 다시 읽는다. 꺼졌으면 검증 붙은 pending (D60)
     d. changes.auto_apply_allows → 참이면 _commit(by='auto', 'auto_applied'), 거짓이면 held 1행
     트랜잭션은 검증 run / (append + auto_applied) 또는 held 로 나뉜다 (D59).
     """
+    try:
+        if not runs.same_conditions(json.loads(_row(conn, user_id, proposal_id)["inputs"]), source.name):
+            log.warning("auto apply: conditions changed (proposal %s)", proposal_id)
+            return
+    except ProposalNotFound:
+        return
     try:
         validate(conn, user_id, proposal_id, source)
     except (PriceError, runs.ConditionsChanged, backtest.StrategyError, AlreadyValidated, NotOpen,
@@ -418,8 +434,10 @@ def auto_apply(conn: sqlite3.Connection, user_id: int, proposal_id: int, source:
     }
     if changes.auto_apply_allows(current_final, proposed_final):
         try:
-            _commit(conn, user_id, proposal_id, by="auto", status="auto_applied", detail=detail)
-        except (NotOpen, NotValidated, Stale, backtest.StrategyError, ProposalNotFound) as e:
+            _commit(conn, user_id, proposal_id, by="auto", status="auto_applied", detail=detail,
+                    price_source=source.name)
+        except (NotOpen, NotValidated, Stale, backtest.StrategyError, ProposalNotFound,
+                runs.ConditionsChanged) as e:
             log.warning("auto apply: commit failed (proposal %s): %r", proposal_id, e)
         return
     try:

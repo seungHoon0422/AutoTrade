@@ -274,6 +274,9 @@ export interface Proposal {
   evidence: { run_id: number; t: number; date: string }[];
   /** 검증 전이면 null. current = 근거 실행, proposed = 바꾼 규칙으로 다시 계산한 결과 (D53) */
   validation: { run_id: number; current: Summary; proposed: Summary } | null;
+  /** 근거 실행의 계산 조건이 지금과 같은가 (서버가 Run.same_conditions와 같은 기준으로 판단). v1 근거 = false.
+   * 거짓이면 승인·검증 불가(409 conditions_changed), 거절만 된다 */
+  same_conditions: boolean;
 }
 
 /** 기다리는(열린) 제안인가: 링크 판단 (D56) */
@@ -337,11 +340,16 @@ export async function validateProposal(id: number): Promise<Proposal> {
   throw new Error(`POST /api/proposals/${id}/validate ${res.status}`);
 }
 
-/** 승인. 200 → {proposal, agent}. 409 → NotOpenError(다시 불러와 상태 표시). 그 밖은 throw. */
+/** 승인. 200 → {proposal, agent}. 409 conditions_changed → ConditionsChangedError,
+ * 그 밖의 409 → NotOpenError(다시 불러와 상태 표시). 그 밖은 throw. */
 export async function approveProposal(id: number): Promise<{ proposal: Proposal; agent: Agent }> {
   const res = await request(`/api/proposals/${id}/approve`, { method: "POST" });
   if (res.ok) return (await res.json()) as { proposal: Proposal; agent: Agent };
-  if (res.status === 409) throw new NotOpenError(String(await detailOf(res)));
+  if (res.status === 409) {
+    const detail = await detailOf(res);
+    if (detail === "conditions_changed") throw new ConditionsChangedError(detail);
+    throw new NotOpenError(String(detail));
+  }
   throw new Error(`POST /api/proposals/${id}/approve ${res.status}`);
 }
 

@@ -129,7 +129,7 @@ def get_home(
             "run": run,
             "conditions": conditions,
             "equity": equity,
-            "proposal": _optional("proposal", lambda: proposals.latest(conn, user_id)),
+            "proposal": _optional("proposal", lambda: proposals.latest(conn, user_id, source.name)),
             "last_change": _optional("last_change", lambda: _last_change(conn, user_id)),
         }
     finally:
@@ -318,22 +318,29 @@ def get_run(
 
 
 @router.get("/proposals/latest")
-def get_latest_proposal(user_id: int = Depends(current_user_id)) -> dict[str, Any]:
-    """가장 최근 제안 1건 (상태 무관), 없으면 null (D11·D56)."""
+def get_latest_proposal(
+    user_id: int = Depends(current_user_id),
+    source: prices.PriceSource = Depends(prices.price_source),
+) -> dict[str, Any]:
+    """가장 최근 제안 1건 (상태 무관), 없으면 null (D11·D56). same_conditions: 시세 없이 키 비교만."""
     conn = connect()
     try:
-        return {"proposal": proposals.latest(conn, user_id)}
+        return {"proposal": proposals.latest(conn, user_id, source.name)}
     finally:
         conn.close()
 
 
 @router.post("/proposals/{proposal_id}/reject")
-def post_reject_proposal(proposal_id: int, user_id: int = Depends(current_user_id)) -> dict[str, Any]:
-    """거절. 규칙은 그대로. 404 proposal_not_found / 409 not_open (D56)."""
+def post_reject_proposal(
+    proposal_id: int,
+    user_id: int = Depends(current_user_id),
+    source: prices.PriceSource = Depends(prices.price_source),
+) -> dict[str, Any]:
+    """거절. 규칙은 그대로. 계산 조건이 바뀐 제안도 거절은 된다. 404 proposal_not_found / 409 not_open (D56)."""
     conn = connect()
     try:
         try:
-            return {"proposal": proposals.reject(conn, user_id, proposal_id)}
+            return {"proposal": proposals.reject(conn, user_id, proposal_id, source.name)}
         except proposals.ProposalNotFound:
             raise HTTPException(status_code=404, detail="proposal_not_found") from None
         except proposals.NotOpen:
@@ -374,16 +381,23 @@ def post_validate_proposal(
 
 
 @router.post("/proposals/{proposal_id}/approve")
-def post_approve_proposal(proposal_id: int, user_id: int = Depends(current_user_id)) -> dict[str, Any]:
-    """승인 → 새 버전 (D42·D54). 404 proposal_not_found / 409 not_open·not_validated·stale."""
+def post_approve_proposal(
+    proposal_id: int,
+    user_id: int = Depends(current_user_id),
+    source: prices.PriceSource = Depends(prices.price_source),
+) -> dict[str, Any]:
+    """승인 → 새 버전 (D42·D54). 404 proposal_not_found / 409 not_open·conditions_changed·not_validated·stale.
+    conditions_changed = 근거 실행의 계산 조건이 지금과 다름 (시세 없이 키 비교만, 옛 검증 숫자로 바꾸지 않게)."""
     conn = connect()
     try:
         try:
-            proposal = proposals.approve(conn, user_id, proposal_id)
+            proposal = proposals.approve(conn, user_id, proposal_id, source.name)
         except proposals.ProposalNotFound:
             raise HTTPException(status_code=404, detail="proposal_not_found") from None
         except proposals.NotOpen:
             raise HTTPException(status_code=409, detail="not_open") from None
+        except runs.ConditionsChanged:
+            raise HTTPException(status_code=409, detail="conditions_changed") from None
         except proposals.NotValidated:
             raise HTTPException(status_code=409, detail="not_validated") from None
         except proposals.Stale:
