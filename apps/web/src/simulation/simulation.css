@@ -155,3 +155,109 @@
 .sim-cond-notes .sim-note + .sim-note {
   margin-top: var(--sp-1);
 }
+
+/* ── L1e4b 해 고르기 (L1e.design 16~19절) ───────────────────── */
+
+/* 해 버튼 줄: 종목 차트 기간 버튼과 같은 토큰으로 한 번 더 (stocks.css는 그대로) */
+.year-picker {
+  display: flex;
+  gap: var(--sp-1);
+}
+
+.year-btn {
+  flex: none;
+  height: var(--tool-btn-h);
+  padding: 0 var(--tool-btn-px);
+  font-family: inherit;
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  font-weight: var(--fw-600);
+  color: var(--ink-500);
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.year-btn:hover:not(.is-on) {
+  color: var(--ink-900);
+}
+
+.year-btn.is-on {
+  color: var(--blue-600);
+  background: var(--blue-50);
+}
+
+/* 해 바꾸기 실패: 버튼 줄 아래 8 */
+.year-error {
+  margin-top: var(--sp-2);
+}
+
+/* 모의매매: 버튼 줄(또는 실패 줄) 아래 12에 h2 */
+.sim-section > .year-picker ~ .agent-h2 {
+  margin-top: var(--sp-3);
+}
+
+/* 판단 기록: 시각 줄 아래 16에 버튼 줄 (목록은 .dec-body 위 32 그대로) */
+.dec-years {
+  margin-top: var(--sp-4);
+}
+
+/* 다섯 해 표: 손익 칸은 원·% 각각 nowrap, 좁으면 %만 다음 줄 */
+.sim-years-table tbody td {
+  white-space: normal;
+}
+
+.sim-years-table td.sim-up {
+  color: var(--up);
+}
+
+.sim-years-table td.sim-down {
+  color: var(--down);
+}
+
+.sim-years-table tbody tr {
+  cursor: pointer;
+}
+
+/* 고른 해: 줄 배경 bg-sub + 해 글자 600 (blue-50은 하락 파랑과 섞여 안 씀) */
+.sim-years-table tbody tr.is-on > * {
+  background: var(--bg-sub);
+}
+
+.sim-years-table tbody tr.is-on .sim-year-btn {
+  font-weight: var(--fw-600);
+}
+
+/* 해 칸 버튼: 글자처럼 (ink-900, 밑줄 없음) */
+.sim-year-btn {
+  padding: 0;
+  font: inherit;
+  color: var(--ink-900);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+/* 표 아래 한 줄 다음 고른 해의 비용 표: 위 24 */
+.sim-years-note + .sim-cost-table {
+  margin-top: var(--sp-6);
+}
+
+/* 계산 중 줄: 375에서 어절 중간에서 끊기지 않게 */
+.sim-slot .agent-muted,
+.sim-rerun-slot .agent-muted {
+  word-break: keep-all;
+}
+
+@media (max-width: 767px) {
+  .year-btn {
+    height: var(--touch-min);
+  }
+
+  /* 남는 돈 열은 숨김: 고른 해의 남는 돈은 위 큰 숫자에 있다 */
+  .sim-years-final {
+    display: none;
+  }
+}

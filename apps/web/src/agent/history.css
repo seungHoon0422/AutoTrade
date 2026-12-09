@@ -130,6 +130,11 @@
   margin: 0;
 }
 
+/* 계산 중 줄 (L1e4b): 375에서 어절 중간에서 끊기지 않게 */
+.hist-slot .agent-muted {
+  word-break: keep-all;
+}
+
 @media (max-width: 767px) {
   /* 1행: 날짜, 누가, 금액 / 2행: 무엇 */
   .hist-row {

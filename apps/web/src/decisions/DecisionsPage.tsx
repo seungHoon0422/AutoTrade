@@ -3,11 +3,12 @@ import { Link, useSearchParams } from "react-router-dom";
 import { getAgent, getLatestRun, getRun, type Run } from "../api";
 import ErrorLine from "../components/ErrorLine";
 import Page from "../components/Page";
-import SubTabs, { SIMULATION_TABS } from "../components/SubTabs";
+import SubTabs, { simulationTabs } from "../components/SubTabs";
 import { formatLocal } from "../format";
 import DecisionList from "./DecisionList";
 import { parseIndex } from "./decisions";
-import { RUN_NOW_PATH } from "../simulation/simText";
+import { RUN_NOW_PATH, TEXT as SIM_TEXT } from "../simulation/simText";
+import YearPicker from "../simulation/YearPicker";
 import { TEXT } from "./decisionText";
 import "../components/Button.css";
 import "../onboarding/onboarding.css"; // .result-time
@@ -30,6 +31,9 @@ export default function DecisionsPage() {
   const [run, setRun] = useState<Run | null>(null);
   /** 숙련이면 v2 목록 줄 끝에 비용 칸 (L1e2). 모의매매 펼침과 같은 기준 */
   const [expert, setExpert] = useState(false);
+  /** 해 바꾸기 (L1e4b): 받는 동안 먼저 칠할 해, 받지 못한 해 */
+  const [pendingYear, setPendingYear] = useState<number | null>(null);
+  const [yearFailed, setYearFailed] = useState<number | null>(null);
   const loadedId = useRef<number | null>(null);
   const seq = useRef(0); // 늦게 온 앞 요청이 뒤 요청 결과를 덮지 않게
   const alive = useRef(true);
@@ -45,6 +49,8 @@ export default function DecisionsPage() {
       ]);
       if (!alive.current || mine !== seq.current) return;
       setRun(found);
+      setPendingYear(null);
+      setYearFailed(null);
       setExpert(agent?.profile.experience === "expert");
       loadedId.current = found?.id ?? null;
       setPhase(!agent ? "empty" : found ? "ready" : runKey === null ? "noRun" : "notFound");
@@ -85,6 +91,31 @@ export default function DecisionsPage() {
     setParams(next, { replace: true });
   }
 
+  /** 해 바꾸기 = 그 해 run으로 (t 지움, replace). 앞 해 목록을 그대로 두고 버튼만 먼저 옮긴다.
+   *  못 받으면 앞 해로 되돌리고 버튼 줄 아래 오류 줄. 늦게 온 응답은 seq로 버린다 */
+  async function pickYear(id: number) {
+    const mine = ++seq.current;
+    setYearFailed(null);
+    if (run && id === run.id) {
+      setPendingYear(null);
+      return;
+    }
+    setPendingYear(id);
+    try {
+      const found = await getRun(id);
+      if (!alive.current || mine !== seq.current) return;
+      if (!found) throw new Error(`run ${id} not found`);
+      setRun(found);
+      setPendingYear(null);
+      loadedId.current = found.id; // 주소가 바뀌어도 다시 받지 않게
+      setParams({ run: String(found.id) }, { replace: true });
+    } catch {
+      if (!alive.current || mine !== seq.current) return;
+      setPendingYear(null);
+      setYearFailed(id);
+    }
+  }
+
   let body;
   if (phase === "loading") {
     if (!showLoading) return null;
@@ -120,12 +151,23 @@ export default function DecisionsPage() {
   } else if (phase === "notFound" || !run) {
     body = <p className="agent-status agent-muted">{TEXT.notFound}</p>;
   } else {
+    // 해가 여럿이면 지금 해는 버튼 줄이 알린다: 시각 줄은 모의매매와 같은 글자 (L1e.design 20절)
     body = (
       <>
         <p className="result-time">
           <time dateTime={run.created_at}>{formatLocal(run.created_at)}</time>
-          {TEXT.ranSuffix(Number(run.period.start.slice(0, 4)))}
+          {run.years ? SIM_TEXT.ranSuffix : TEXT.ranSuffix(Number(run.period.start.slice(0, 4)))}
         </p>
+        {run.years && (
+          <div className="dec-years">
+            <YearPicker
+              years={run.years}
+              current={pendingYear ?? run.id}
+              onPick={pickYear}
+              failed={yearFailed}
+            />
+          </div>
+        )}
         <div className="dec-body">
           {run.trades.length > 0 ? (
             <DecisionList key={run.id} run={run} openIndex={openIndex} onToggle={toggle} expert={expert} />
@@ -140,7 +182,7 @@ export default function DecisionsPage() {
   return (
     <div className="agent-col">
       <Page title={TEXT.pageTitle} heading={TEXT.heading} focusKey={phase}>
-        <SubTabs label={TEXT.heading} items={SIMULATION_TABS} />
+        <SubTabs label={TEXT.heading} items={simulationTabs(phase === "ready" && run?.years ? run.id : null)} />
         {body}
       </Page>
     </div>

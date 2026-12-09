@@ -298,6 +298,7 @@ def to_run(row: sqlite3.Row, price_source: str | None = None) -> dict[str, Any]:
     summary = json.loads(row["summary"])
     stopped = {t["code"]: t["date"] for t in trades if t["action"] == "stop"}
     s = inputs["strategy"]
+    equity = json.loads(row["equity"])
     run = {
         "id": row["id"],
         "created_at": row["created_at"],
@@ -305,7 +306,11 @@ def to_run(row: sqlite3.Row, price_source: str | None = None) -> dict[str, Any]:
         "engine_version": inputs["engine_version"],  # 화면이 문구를 고르는 기준 (D144). v1 행 = 1
         "market": inputs["market"],
         "period": inputs["period"],
-        "evaluated_on": json.loads(row["equity"])[-1][0],  # 실제 마지막 거래일 (기간 끝 평가일)
+        "evaluated_on": equity[-1][0],  # 실제 마지막 거래일 (기간 끝 평가일)
+        # 실제 첫 거래일. period.start는 구간 시작이라 휴장일일 수 있다(미국 2023-01-02) (L1e4b)
+        "first_day": equity[0][0],
+        # 종목을 고른 기준일 (실행 당시 저장값). v2는 첫 거래일과 같다 (D137)
+        "universe_as_of": inputs.get("universe_as_of"),
         "capital_krw": inputs["capital_krw"],
         "strategy": {k: s[k] for k in ("max_positions", "position_size_pct", "stop_loss_pct", "entry", "pick")},
         "symbols": [

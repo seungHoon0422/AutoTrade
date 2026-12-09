@@ -45,7 +45,8 @@ export const TEXT = {
   decisionsLink: "판단 기록 보기",
   noRun: "이 규칙으로는 아직 돌리지 않았어요.",
   run: "돌려 보기",
-  running: "시세를 받고 있어요",
+  /** 모의매매와 같은 POST = 다섯 해 계산 (L1e4b) */
+  running: "다섯 해를 계산하고 있어요. 길면 20초쯤 걸려요.",
   pricesFailed: "시세를 받지 못했어요.",
   /** 저장해 둔 시세가 기록과 다름 (L1e3). 버튼 없음 */
   pricesMismatch: "저장해 둔 시세가 맞지 않아 계산을 멈췄어요.",

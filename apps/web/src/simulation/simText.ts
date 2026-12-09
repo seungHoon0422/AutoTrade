@@ -13,7 +13,8 @@ export const TEXT = {
   heading: (year: number, won: string) => `${year}년에 ${won}을 맡겼다면`,
   idleNote: "지금 에이전트 설정 그대로 계산해요.",
   start: "시작",
-  running: "시세를 받고 있어요",
+  /** 실행 한 번 = 다섯 해 계산 (L1e4, D152). 몇 번째 해인지는 서버가 알리지 않아 숫자 없음 */
+  running: "다섯 해를 계산하고 있어요. 길면 20초쯤 걸려요.",
   pricesFailed: "시세를 받지 못했어요.",
   /** 최근 결과의 규칙이 지금 규칙과 다를 때 (S6a 흐름 보완) */
   ruleChanged: "규칙이 바뀌었어요. 바뀐 규칙으로는 아직 돌리지 않았어요.",
@@ -74,6 +75,14 @@ export const TEXT = {
   fxRuleNoon: "환율은 거래일 전날 뉴욕 정오 값을 썼어요.",
   fxRule: "환율은 거래일 전날 값을 썼어요.",
   excluded: (items: string, particle: string) => `${items}${particle} 넣지 않았어요.`,
+
+  /** 해 고르기 (L1e.design 21절). 버튼 글자 = 해 이름 그대로 */
+  yearsLabel: "해",
+  yearsFinal: "남는 돈",
+  yearsPnl: "손익",
+  yearsCosts: "거래 비용",
+  /** 해를 이어 읽거나 더하지 않게 하는 한 줄 */
+  yearsNote: (won: string) => `해마다 ${won}으로 새로 시작했어요.`,
 } as const;
 
 /** 비용 항목 이름 (L1e.design 2절). 순서 = 화면 순서. 미국 매도 규제 비용 = sec_fee + taf 한 줄 */
@@ -158,9 +167,25 @@ export function noteOf(run: { market: string; engine_version?: number; summary?:
   return run.market === "us" ? TEXT.noteUs : TEXT.noteKr;
 }
 
-interface RuleRun {
+interface DayRun {
   engine_version?: number;
   period: { start: string };
+  first_day?: string;
+  universe_as_of?: string | null;
+}
+
+/** 실제 첫 거래일. v2는 저장된 일별 자산 첫 날짜, v1은 지금 글자 그대로(구간 시작).
+ *  구간 시작은 휴장일일 수 있다(미국 2023-01-02, L1e4b) */
+export function firstDayOf(run: DayRun): string {
+  return (isV2(run) && run.first_day) || run.period.start;
+}
+
+/** 종목을 고른 기준일. v2는 실행 기록의 universe_as_of, v1은 지금 글자 그대로 */
+export function symbolsDayOf(run: DayRun): string {
+  return (isV2(run) && run.universe_as_of) || run.period.start;
+}
+
+interface RuleRun extends DayRun {
   strategy: { position_size_pct: number; max_positions: number };
   trades: readonly { signal_date?: string | null }[];
 }
@@ -169,7 +194,7 @@ interface RuleRun {
 export function buyRuleOf(run: RuleRun, fmt: (day: string) => string): string {
   const pct = run.strategy.position_size_pct;
   if ((run.engine_version ?? 1) >= 2) {
-    const judged = run.trades.find((t) => t.signal_date)?.signal_date ?? run.period.start;
+    const judged = run.trades.find((t) => t.signal_date)?.signal_date ?? firstDayOf(run);
     return TEXT.ruleBuyV2(fmt(judged), pct);
   }
   const allIn = pct * run.strategy.max_positions >= 100;
@@ -222,3 +247,41 @@ export const STALE_LINE: Record<Stale, string> = {
 
 /** 들어오자마자 한 번 돌리는 주소. 지금 규칙·계산 조건으로 돌린 결과가 있으면 돌리지 않는다 (S8 흐름 다듬기, L1e3) */
 export const RUN_NOW_PATH = "/simulation?start=1";
+
+interface BatchRun {
+  id: number;
+  years?: readonly { run_id: number }[] | null;
+}
+
+/** 펼침 key: 같이 계산한 해끼리는 같은 값이라 해를 바꿔도 열림 상태가 남는다. 묶음 없는 실행 = 그 실행 id (L1e.design 22절 4) */
+export function batchKeyOf(run: BatchRun): number {
+  return run.years?.[0]?.run_id ?? run.id;
+}
+
+/** 제안 링크를 맞춰 볼 실행 = 같이 계산한 해의 마지막 해(제안 근거, D150). 묶음 없는 실행 = 그 실행 (22절 5) */
+export function proposalRunIdOf(run: BatchRun): number {
+  const years = run.years;
+  return years && years.length > 0 ? years[years.length - 1].run_id : run.id;
+}
+
+interface YearLike {
+  run_id: number;
+  window: string;
+  final_krw: number;
+  pnl_krw: number;
+  pnl_pct: number;
+  costs_total_krw: number;
+}
+
+/** 다섯 해 표의 줄: years 한 줄 = 표 한 줄, 해 순 그대로. 더하거나 줄을 늘리지 않는다 (합계·평균 없음, 17절).
+ *  손익은 PnlText가 그리도록 원·% 숫자 그대로 둔다 */
+export function yearCellsOf(years: readonly YearLike[]) {
+  return years.map((y) => ({
+    runId: y.run_id,
+    year: y.window,
+    final: formatWon(y.final_krw),
+    pnlWon: y.pnl_krw,
+    pnlPct: y.pnl_pct,
+    costs: formatWon(y.costs_total_krw),
+  }));
+}

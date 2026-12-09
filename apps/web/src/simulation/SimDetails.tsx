@@ -1,28 +1,45 @@
 import { useId, useState } from "react";
 import { Link } from "react-router-dom";
-import type { Run } from "../api";
+import type { Run, YearRow } from "../api";
 import Button from "../components/Button";
 import { formatDate, formatNum, formatSignedWon, formatWon } from "../format";
 import { PROPOSALS_PATH } from "../proposals/proposalText";
 import { PnlText, toneOf } from "./SimResult";
-import { buyRuleOf, costItemsOf, excludedLineOf, fxRuleOf, grossPnlOf, symbolLineOf, TEXT } from "./simText";
+import {
+  buyRuleOf,
+  costItemsOf,
+  excludedLineOf,
+  firstDayOf,
+  fxRuleOf,
+  grossPnlOf,
+  symbolLineOf,
+  symbolsDayOf,
+  TEXT,
+  yearCellsOf,
+} from "./simText";
 
 /** 자세히 보기 펼치기 + 제안 링크(S5a 기다림, S5c 자동으로 바뀜. 있을 때만).
  * 숙련은 펼친 채, 입문·중급은 접힌 채 시작. 상태 저장 없음 (S3a.design 2-3).
- * v1 실행은 지금 그대로(종목, 규칙 두 줄, 잠금 줄). v2는 비용 표·조건 표가 더 있다 (L1e.design 2절) */
+ * v1 실행은 지금 그대로(종목, 규칙 두 줄, 잠금 줄). v2는 비용 표·조건 표가 더 있다 (L1e.design 2절).
+ * years가 있으면 맨 위에 다섯 해 표 (L1e4b). 해를 바꿔도 열림 상태는 부모가 key로 지킨다 */
 export default function SimDetails({
   run,
   initiallyOpen,
   proposalLink = null,
+  currentYear = run.id,
+  onPickYear,
 }: {
   run: Run;
   initiallyOpen: boolean;
   /** 제안 화면 링크 글자. 없으면 null */
   proposalLink?: string | null;
+  /** 다섯 해 표에 칠할 run id (해 버튼 줄과 같음) */
+  currentYear?: number;
+  onPickYear?: (runId: number) => void;
 }) {
   const [open, setOpen] = useState(initiallyOpen);
   const panelId = useId();
-  const { period, strategy, symbols } = run;
+  const { strategy, symbols } = run;
   const v2 = run.engine_version >= 2;
   const toggle = v2 ? (open ? TEXT.detailsHideV2 : TEXT.detailsShowV2) : open ? TEXT.detailsHide : TEXT.detailsShow;
 
@@ -39,9 +56,12 @@ export default function SimDetails({
         )}
       </div>
       <div id={panelId} className="sim-details-panel" hidden={!open}>
+        {run.years && onPickYear && (
+          <YearsTable years={run.years} current={currentYear} capital={run.capital_krw} onPick={onPickYear} />
+        )}
         {v2 && <CostTable run={run} />}
         <p className={v2 ? "sim-note sim-gap" : "sim-note"}>
-          {TEXT.symbolsLine(formatDate(period.start, true), symbols.length)}
+          {TEXT.symbolsLine(formatDate(symbolsDayOf(run), true), symbols.length)}
         </p>
         <table className="basis-table agent-table--locked">
           <tbody>
@@ -64,6 +84,63 @@ export default function SimDetails({
         )}
       </div>
     </div>
+  );
+}
+
+/** 다섯 해 표 (L1e.design 17절): 해마다 남는 돈 / 손익 / 거래 비용, 해 순. 줄 수 = years 수, 합계·평균 줄 없음.
+ *  줄(또는 해 버튼)을 누르면 그 해로. 고른 줄은 bg-sub + 해 글자 600 */
+function YearsTable({
+  years,
+  current,
+  capital,
+  onPick,
+}: {
+  years: readonly YearRow[];
+  current: number;
+  capital: number;
+  onPick: (runId: number) => void;
+}) {
+  return (
+    <>
+      <table className="basis-table sim-years-table">
+        <thead>
+          <tr>
+            <td />
+            <th scope="col" className="sim-years-final">
+              {TEXT.yearsFinal}
+            </th>
+            <th scope="col">{TEXT.yearsPnl}</th>
+            <th scope="col">{TEXT.yearsCosts}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {yearCellsOf(years).map((c) => {
+            const on = c.runId === current;
+            return (
+              <tr
+                key={c.runId}
+                className={on ? "is-on" : undefined}
+                aria-current={on ? "true" : undefined}
+                onClick={() => !on && onPick(c.runId)}
+              >
+                <th scope="row">
+                  {/* 누르면 줄의 onClick으로 올라간다(키보드 Enter도 click) */}
+                  <button type="button" className="sim-year-btn">
+                    {c.year}
+                  </button>
+                </th>
+                <td className="sim-years-final">{c.final}</td>
+                <td className={toneOf(c.pnlWon).trim() || undefined}>
+                  <PnlText won={c.pnlWon} pct={c.pnlPct} />
+                </td>
+                <td>{c.costs}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <p className="sim-note sim-years-note">{TEXT.yearsNote(formatWon(capital))}</p>
+    </>
   );
 }
 
@@ -117,7 +194,7 @@ function Conditions({ run }: { run: Run }) {
         <tbody>
           <tr>
             <th scope="row">{TEXT.period}</th>
-            <td>{TEXT.periodValue(formatDate(run.period.start), formatDate(run.evaluated_on))}</td>
+            <td>{TEXT.periodValue(formatDate(firstDayOf(run)), formatDate(run.evaluated_on))}</td>
           </tr>
           {fx && (
             <>

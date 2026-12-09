@@ -96,6 +96,10 @@ export interface Run {
   period: { start: string; end: string }; // "YYYY-MM-DD"
   /** 실제 마지막 거래일 = 기간 끝 평가일. 휴장 때문에 period.end보다 이를 수 있다 */
   evaluated_on: string;
+  /** 실제 첫 거래일 (일별 자산 첫 날짜). period.start는 구간 시작이라 휴장일일 수 있다 (L1e4b) */
+  first_day: string;
+  /** 종목을 고른 기준일 (실행 당시 저장값). v2는 첫 거래일과 같다 */
+  universe_as_of: string | null;
   capital_krw: number;
   strategy: {
     max_positions: number;
@@ -124,6 +128,19 @@ export interface Run {
   same_conditions: boolean;
   /** 날짜순 (D39) */
   trades: Trade[];
+  /** 같은 시작에서 함께 계산한 해마다 결과, 해 순 (L1e4, D154). 묶음 없는 실행(v1, L1e3까지) = null.
+   *  해 바꾸기 = 그 run_id로 getRun. 합계·평균 키는 없고 화면도 만들지 않는다 */
+  years: YearRow[] | null;
+}
+
+/** 해 하나의 결과 (비용 뺀 값). window = 해 이름("2021") */
+export interface YearRow {
+  run_id: number;
+  window: string;
+  final_krw: number;
+  pnl_krw: number;
+  pnl_pct: number;
+  costs_total_krw: number;
 }
 
 /** 지금 평가 조건 (guardrails/backtest.yaml). 결과가 없을 때도 h2에 쓴다 */

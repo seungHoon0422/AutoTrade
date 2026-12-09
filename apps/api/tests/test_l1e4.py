@@ -308,3 +308,13 @@ def test_get_2021_row(client):
     assert all(t["date"].startswith("2021") for t in r["trades"])
     assert r["summary"]["final_krw"] == 10_907_569
 
+
+
+# ---- L1e4b: 미국 2023 = 구간 시작(01-02, 휴장)이 아니라 실제 첫 거래일·종목 기준일 01-03 ------------------
+
+def test_first_day_and_universe_as_of(client):
+    run = _start(client)
+    r = client.get(f"/api/runs/{run['years'][2]['run_id']}").json()["run"]
+    assert r["period"]["start"] == "2023-01-02"  # 구간 시작 그대로 (저장값)
+    assert r["first_day"] == "2023-01-03" and r["universe_as_of"] == "2023-01-03"
+    assert run["first_day"] == run["universe_as_of"] == "2025-01-02"
