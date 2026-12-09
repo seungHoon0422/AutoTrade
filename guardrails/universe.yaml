@@ -1,31 +1,144 @@
 # AI·하네스 생성기 수정 금지. 사람 커밋만.
-# 시장별 시가총액 상위 10 스냅샷. 기준: as_of 종가 시가총액, 큰 순서.
-# 미래 정보를 쓰지 않도록 as_of는 backtest.yaml period.start와 같아야 한다 (로더가 검사).
-# 출처: KRX 정보데이터시스템(국내), 공개 시가총액 순위(미국). 사람이 확인 후 커밋.
-as_of: "2025-01-02"
-kr:
-  rule: KOSPI 보통주 (우선주·ETF·리츠 제외)
-  symbols:
-    - {code: "005930", name: 삼성전자}
-    - {code: "000660", name: SK하이닉스}
-    - {code: "373220", name: LG에너지솔루션}
-    - {code: "207940", name: 삼성바이오로직스}
-    - {code: "005380", name: 현대차}
-    - {code: "068270", name: 셀트리온}
-    - {code: "000270", name: 기아}
-    - {code: "105560", name: KB금융}
-    - {code: "035420", name: NAVER}
-    - {code: "329180", name: HD현대중공업}
-us:
-  rule: S&P 500 구성 종목, 회사 단위 (주식 종류가 여럿이면 대표 1개)
-  symbols:
-    - {code: "AAPL", name: Apple}
-    - {code: "NVDA", name: NVIDIA}
-    - {code: "MSFT", name: Microsoft}
-    - {code: "GOOGL", name: Alphabet}
-    - {code: "AMZN", name: Amazon}
-    - {code: "META", name: Meta Platforms}
-    - {code: "TSLA", name: Tesla}
-    - {code: "AVGO", name: Broadcom}
-    - {code: "BRK-B", name: Berkshire Hathaway}
-    - {code: "LLY", name: Eli Lilly}
+# 구간마다 시장별 시가총액 상위 10 스냅샷 (D30·D135). 기준: as_of 종가 시가총액, 큰 순서.
+# as_of = 그 시장의 구간 첫 거래일. 미래 정보를 쓰지 않도록 구간 start 이상, 7일 이내 (로더가 검사).
+# 국내 = KOSPI 보통주(우선주·ETF·리츠 제외), 미국 = S&P 500 회사 단위(주식 종류 합산, 대표 코드 1개).
+# 출처·계산 근거·경계(10위와 11위 차이): docs/steps/L1a.universe.md. 사람이 확인 후 커밋.
+rules:
+  kr: KOSPI 보통주 (우선주·ETF·리츠 제외)
+  us: S&P 500 구성 종목, 회사 단위 (주식 종류가 여럿이면 대표 1개)
+snapshots:
+  "2021":
+    kr:
+      as_of: "2021-01-04"
+      symbols:
+        - {code: "005930", name: 삼성전자}
+        - {code: "000660", name: SK하이닉스}
+        - {code: "051910", name: LG화학}
+        - {code: "207940", name: 삼성바이오로직스}
+        - {code: "035420", name: NAVER}
+        - {code: "068270", name: 셀트리온}
+        - {code: "006400", name: 삼성SDI}
+        - {code: "005380", name: 현대차}
+        - {code: "035720", name: 카카오}
+        - {code: "012330", name: 현대모비스}     # 경계: 11위 삼성물산과 0.9% 차
+    us:
+      as_of: "2021-01-04"
+      symbols:
+        - {code: "AAPL", name: Apple}
+        - {code: "MSFT", name: Microsoft}
+        - {code: "AMZN", name: Amazon}
+        - {code: "GOOGL", name: Alphabet}
+        - {code: "META", name: Meta Platforms}   # 당시 FB
+        - {code: "TSLA", name: Tesla}
+        - {code: "BRK-B", name: Berkshire Hathaway}
+        - {code: "V", name: Visa}                # 경계: 주식 종류 기준(5절)
+        - {code: "WMT", name: Walmart}
+        - {code: "JNJ", name: Johnson & Johnson}
+  "2022":
+    kr:
+      as_of: "2022-01-03"
+      symbols:
+        - {code: "005930", name: 삼성전자}
+        - {code: "000660", name: SK하이닉스}
+        - {code: "035420", name: NAVER}
+        - {code: "207940", name: 삼성바이오로직스}
+        - {code: "035720", name: 카카오}
+        - {code: "005380", name: 현대차}
+        - {code: "006400", name: 삼성SDI}
+        - {code: "051910", name: LG화학}
+        - {code: "000270", name: 기아}
+        - {code: "323410", name: 카카오뱅크}     # 경계: 11위 셀트리온과 2.6% 차
+    us:
+      as_of: "2022-01-03"
+      symbols:
+        - {code: "AAPL", name: Apple}
+        - {code: "MSFT", name: Microsoft}
+        - {code: "GOOGL", name: Alphabet}
+        - {code: "AMZN", name: Amazon}
+        - {code: "TSLA", name: Tesla}
+        - {code: "META", name: Meta Platforms}   # 당시 FB
+        - {code: "NVDA", name: NVIDIA}
+        - {code: "BRK-B", name: Berkshire Hathaway}
+        - {code: "V", name: Visa}                # 경계: 주식 종류 기준
+        - {code: "JPM", name: JPMorgan Chase}    # 경계: 11위 UNH와 1.0% 차
+  "2023":
+    kr:
+      as_of: "2023-01-02"
+      symbols:
+        - {code: "005930", name: 삼성전자}
+        - {code: "373220", name: LG에너지솔루션}
+        - {code: "207940", name: 삼성바이오로직스}
+        - {code: "000660", name: SK하이닉스}
+        - {code: "051910", name: LG화학}
+        - {code: "006400", name: 삼성SDI}
+        - {code: "005380", name: 현대차}
+        - {code: "035420", name: NAVER}
+        - {code: "000270", name: 기아}
+        - {code: "035720", name: 카카오}         # 경계: 11위 POSCO홀딩스와 2.0% 차
+    us:
+      as_of: "2023-01-03"
+      symbols:
+        - {code: "AAPL", name: Apple}
+        - {code: "MSFT", name: Microsoft}
+        - {code: "GOOGL", name: Alphabet}
+        - {code: "AMZN", name: Amazon}
+        - {code: "BRK-B", name: Berkshire Hathaway}
+        - {code: "UNH", name: UnitedHealth Group}
+        - {code: "JNJ", name: Johnson & Johnson}
+        - {code: "V", name: Visa}                # 경계: 주식 종류 기준
+        - {code: "XOM", name: Exxon Mobil}
+        - {code: "JPM", name: JPMorgan Chase}    # 경계: 11위 WMT와 2.5% 차
+  "2024":
+    kr:
+      as_of: "2024-01-02"
+      symbols:
+        - {code: "005930", name: 삼성전자}
+        - {code: "000660", name: SK하이닉스}
+        - {code: "373220", name: LG에너지솔루션}
+        - {code: "207940", name: 삼성바이오로직스}
+        - {code: "005380", name: 현대차}
+        - {code: "005490", name: POSCO홀딩스}
+        - {code: "000270", name: 기아}
+        - {code: "035420", name: NAVER}
+        - {code: "051910", name: LG화학}
+        - {code: "068270", name: 셀트리온}       # 상장주식수 기준(합병 신주 미상장), 11위 삼성SDI와 5.5% 차
+    us:
+      as_of: "2024-01-02"
+      symbols:
+        - {code: "AAPL", name: Apple}
+        - {code: "MSFT", name: Microsoft}
+        - {code: "GOOGL", name: Alphabet}
+        - {code: "AMZN", name: Amazon}
+        - {code: "NVDA", name: NVIDIA}
+        - {code: "META", name: Meta Platforms}
+        - {code: "TSLA", name: Tesla}
+        - {code: "BRK-B", name: Berkshire Hathaway}
+        - {code: "LLY", name: Eli Lilly}
+        - {code: "V", name: Visa}                # 경계: 주식 종류 기준, 11위 AVGO와 4.5% 차
+  "2025":
+    kr:
+      as_of: "2025-01-02"
+      symbols:
+        - {code: "005930", name: 삼성전자}
+        - {code: "000660", name: SK하이닉스}
+        - {code: "373220", name: LG에너지솔루션}
+        - {code: "207940", name: 삼성바이오로직스}
+        - {code: "005380", name: 현대차}
+        - {code: "068270", name: 셀트리온}
+        - {code: "000270", name: 기아}
+        - {code: "105560", name: KB금융}
+        - {code: "035420", name: NAVER}
+        - {code: "329180", name: HD현대중공업}
+    us:
+      as_of: "2025-01-02"
+      symbols:
+        - {code: "AAPL", name: Apple}
+        - {code: "NVDA", name: NVIDIA}
+        - {code: "MSFT", name: Microsoft}
+        - {code: "GOOGL", name: Alphabet}
+        - {code: "AMZN", name: Amazon}
+        - {code: "META", name: Meta Platforms}
+        - {code: "TSLA", name: Tesla}
+        - {code: "AVGO", name: Broadcom}
+        - {code: "BRK-B", name: Berkshire Hathaway}
+        - {code: "LLY", name: Eli Lilly}
