@@ -89,19 +89,19 @@ def test_bars_do_not_touch_v1_closes_cache(tmp_path):
 
 def test_fx_cache_write_then_read(tmp_path):
     src, calls = _src(tmp_path)
-    assert src.fx("USD/KRW", START, END) == FX
+    assert src.fx("fdr", START, END) == FX
     path = tmp_path / "prices" / "fdr" / "fx" / f"USD-KRW_{START}_{END}.json"
     assert _files(tmp_path / "prices") == [path]
     data = json.loads(path.read_text(encoding="utf-8"))
-    assert (data["format"], data["kind"], data["pair"]) == (2, "fx", "USD/KRW")
+    assert (data["format"], data["kind"], data["series"], data["pair"]) == (2, "fx", "fdr", "USD/KRW")
     assert data["bars"] == [list(r) for r in FX] and data["hash"] == fingerprint(FX)
 
     again, calls2 = _src(tmp_path, fx=[("2025-01-02", 1.0), ("2025-12-31", 2.0)])
-    assert again.fx("USD/KRW", START, END) == FX  # 캐시가 이긴다 (D27)
+    assert again.fx("fdr", START, END) == FX  # 캐시가 이긴다 (D27)
     assert calls == [("fx", "USD/KRW")] and calls2 == []
 
 
-def test_fx_unknown_pair_is_refused_without_call(tmp_path):
+def test_fx_unknown_series_is_refused_without_call(tmp_path):
     src, calls = _src(tmp_path)
     with pytest.raises(PriceError):
         src.fx("EUR/KRW", START, END)
@@ -114,7 +114,7 @@ def test_fx_failure_writes_nothing(tmp_path):
 
     src = FdrPrices(tmp_path / "prices", fetch_fx=boom)
     with pytest.raises(PriceError):
-        src.fx("USD/KRW", START, END)
+        src.fx("fdr", START, END)
     assert _files(tmp_path / "prices") == []
 
 
@@ -147,11 +147,11 @@ def test_bars_fingerprint_mismatch_is_refused(tmp_path, change):
 
 def test_fx_fingerprint_mismatch_is_refused(tmp_path):
     src, calls = _src(tmp_path)
-    src.fx("USD/KRW", START, END)
+    src.fx("fdr", START, END)
     path = tmp_path / "prices" / "fdr" / "fx" / f"USD-KRW_{START}_{END}.json"
     tampered = _tamper(path, lambda d: d["bars"][1].__setitem__(1, 1500.0))
     with pytest.raises(CacheMismatch):
-        src.fx("USD/KRW", START, END)
+        src.fx("fdr", START, END)
     assert path.read_bytes() == tampered and calls == [("fx", "USD/KRW")]
 
 
@@ -166,18 +166,18 @@ def test_concurrent_write_with_other_values_is_refused(tmp_path):
     first, _ = _src(tmp_path)
 
     def racing(value):
-        def fetch_fx(pair, start, end):
-            first.fx(pair, start, end)  # 먼저 FX 값으로 캐시를 씀
+        def fetch_fx(symbol, start, end):
+            first.fx("fdr", start, end)  # 먼저 FX 값으로 캐시를 씀
             return value
         return FdrPrices(tmp_path / "prices", fetch_fx=fetch_fx)
 
     with pytest.raises(CacheMismatch):
-        racing([("2025-01-02", 1.0), ("2025-12-31", 2.0)]).fx("USD/KRW", START, END)
+        racing([("2025-01-02", 1.0), ("2025-12-31", 2.0)]).fx("fdr", START, END)
     written = path.read_bytes()
     assert json.loads(written)["bars"] == [list(r) for r in FX]
 
     path.unlink()
-    assert racing(list(FX)).fx("USD/KRW", START, END) == FX
+    assert racing(list(FX)).fx("fdr", START, END) == FX
     assert _files(tmp_path / "prices") == [path]  # tmp 파일 안 남음
 
 
@@ -249,8 +249,31 @@ def test_fdr_day_bars_partial_range_is_price_error(monkeypatch):
 def test_default_fx_fetch_reads_close(monkeypatch, tmp_path):
     rows = [(_Day("2025-01-02"), 1473.38), (_Day("2025-12-31"), 1439.55), (_Day("2026-01-01"), 1.0)]
     calls = _install_fdr(monkeypatch, _Frame({"Open": rows, "Close": rows}))
-    assert FdrPrices(tmp_path / "prices").fx("USD/KRW", START, END) == FX
+    assert FdrPrices(tmp_path / "prices").fx("fdr", START, END) == FX
     assert calls == [("USD/KRW", START, "2026-01-01")]
+
+
+def test_fred_series_reads_its_column_and_own_cache(monkeypatch, tmp_path):
+    """FX_SERIES 두 행 (D140): fred_dexkous = FDR "FRED:DEXKOUS"의 DEXKOUS 열, NaN(미국 공휴일) 뺌, 경로가 야후와 다름."""
+    nan = float("nan")
+    rows = [(_Day("2025-01-02"), 1472.52), (_Day("2025-01-20"), nan), (_Day("2025-12-31"), 1444.55)]
+    calls = _install_fdr(monkeypatch, _Frame({"DEXKOUS": rows}))
+    src = FdrPrices(tmp_path / "prices")
+    assert src.fx("fred_dexkous", START, END) == [("2025-01-02", 1472.52), ("2025-12-31", 1444.55)]
+    assert calls == [("FRED:DEXKOUS", START, "2026-01-01")]
+    fred = tmp_path / "prices" / "fdr" / "fx" / f"FRED-DEXKOUS_{START}_{END}.json"
+    assert _files(tmp_path / "prices") == [fred]
+    assert json.loads(fred.read_text(encoding="utf-8"))["series"] == "fred_dexkous"
+
+    yahoo = [(_Day("2025-01-02"), 1473.38), (_Day("2025-12-31"), 1439.55)]
+    _install_fdr(monkeypatch, _Frame({"Open": yahoo, "Close": yahoo}))
+    assert src.fx("fdr", START, END) == FX  # 다른 시리즈 = 다른 파일, 안 섞임
+    assert len(_files(tmp_path / "prices")) == 2
+
+
+def test_fx_series_table_has_both_rows():
+    assert set(prices.FX_SERIES) == {"fdr", "fred_dexkous"}
+    assert prices.FX_SERIES["fdr"]["symbol"] == "USD/KRW" and prices.FX_SERIES["fred_dexkous"]["symbol"] == "FRED:DEXKOUS"
 
 
 # ---- 가짜 모드 -----------------------------------------------------------------
@@ -275,11 +298,12 @@ def test_fake_bars_unknown_code():
 
 def test_fake_fx():
     fake = FakePrices()
-    assert fake.fx("USD/KRW", "2025-01-02", "2025-01-08") == [
+    assert fake.fx("fdr", "2025-01-02", "2025-01-08") == [
         ("2025-01-02", 1400.0), ("2025-01-03", 1410.0), ("2025-01-06", 1390.0),
         ("2025-01-07", 1420.0), ("2025-01-08", 1430.0),
     ]
-    assert fake.fx("USD/KRW", "2025-01-03", "2025-01-06") == [("2025-01-03", 1410.0), ("2025-01-06", 1390.0)]
+    assert fake.fx("fdr", "2025-01-03", "2025-01-06") == [("2025-01-03", 1410.0), ("2025-01-06", 1390.0)]
+    assert fake.fx("fred_dexkous", "2025-01-02", "2025-01-08") == fake.fx("fdr", "2025-01-02", "2025-01-08")
     with pytest.raises(PriceError):
         fake.fx("EUR/KRW", "2025-01-02", "2025-01-08")
 
@@ -294,7 +318,7 @@ def test_fake_dates_match_price_fixture():
 def test_fake_mode_picks_fake_source(monkeypatch):
     monkeypatch.setenv("AUTOTRADE_PRICES", "fake")
     src = prices.price_source()
-    assert isinstance(src, FakePrices) and src.fx("USD/KRW", "2025-01-02", "2025-01-02") == [("2025-01-02", 1400.0)]
+    assert isinstance(src, FakePrices) and src.fx("fdr", "2025-01-02", "2025-01-02") == [("2025-01-02", 1400.0)]
 
 
 def test_fingerprint_is_stable_across_json_roundtrip():

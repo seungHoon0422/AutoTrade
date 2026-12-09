@@ -1,22 +1,31 @@
-"""백테스트 엔진 (D25). 순수 함수 — LLM·IO·DB·guardrails·prices import 없음.
+"""백테스트 엔진 v2 (D25·D137~D142). 순수 함수 — LLM·IO·DB·guardrails·prices import 없음.
 
-같은 전략 + 같은 시세 = 같은 결과. 계산은 Decimal. 체결(= 그날 종가)은 run() 안 한 곳에만 (D36).
+같은 전략 + 같은 시세 + 같은 비용 표 + 같은 환율 = 같은 결과. 계산은 Decimal, 금액은 원 정수.
+판단 = 그날 종가, 체결 = 다음 거래일 시가 (run() 안 한 곳, D36·D137). 규칙은 docs/steps/L1d.arch.md 1~5절.
+v1(그날 종가 체결·소수 주) 재계산은 커밋 b84911d (D144).
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import ROUND_HALF_UP, Decimal
+from datetime import date
+from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal
 from typing import Any
 
 import yaml
 
-ENGINE_VERSION = 1
+ENGINE_VERSION = 2
+FILL = "next_open"  # runs가 guardrails conditions()의 fill·quantity와 같은지 확인한다 (다르면 RuntimeError)
+QUANTITY = "whole_shares"
+KR_TAX_COLUMN = "KOSPI"  # universe.yaml rules.kr = KOSPI 보통주. KOSDAQ 후보가 생기면 종목별로
+FX_MAX_AGE_DAYS = 7  # 고른 환율 봉이 거래일보다 이보다 오래되면 거부 (D140)
 
 ENTRIES = {"first_day_equal"}
 PICKS = {"market_cap_top"}
 MARKETS = {"kr", "us"}
 
-Bar = tuple[str, float]  # ("YYYY-MM-DD", 종가). prices.Bar와 같은 모양 (import하지 않음)
+# prices.DayBar·FxBar와 같은 모양 (import하지 않음)
+DayBar = tuple[str, float | None, float]  # ("YYYY-MM-DD", 시가 | None(시초 체결 없음), 종가)
+FxBar = tuple[str, float]  # ("YYYY-MM-DD", 원/달러)
 
 
 class StrategyError(Exception):
@@ -24,7 +33,11 @@ class StrategyError(Exception):
 
 
 class NoTradingDays(Exception):
-    """모든 종목에 종가가 있는 날이 없음. 시세 문제라 호출부가 시세 실패로 다룬다."""
+    """모든 종목에 종가가 있는 날이 2일 미만. 시세 문제라 호출부가 시세 실패로 다룬다."""
+
+
+class NoFxRate(Exception):
+    """거래일 전 환율 봉이 없거나 7일 넘게 오래됨 (D140). 호출부가 시세 실패로 다룬다."""
 
 
 @dataclass(frozen=True)
@@ -91,72 +104,214 @@ def pick_symbols(strategy: Strategy, candidates: list[dict]) -> list[dict]:
 
 
 def _won(value: Decimal) -> int:
+    """원 단위 반올림 (ROUND_HALF_UP). 비용 전 금액 gross_krw에만."""
     return int(value.quantize(Decimal("1"), ROUND_HALF_UP))
 
 
-def run(strategy: Strategy, prices: dict[str, list[Bar]], codes: list[str], capital_krw: int) -> dict:
-    """{"trades": [Trade], "equity": [["YYYY-MM-DD", int원], ...]}. 규칙은 S3a.arch.md 4절."""
-    closes = {c: {d: Decimal(repr(p)) for d, p in prices[c]} for c in codes}
-    calendar = sorted(set.intersection(*(set(closes[c]) for c in codes))) if codes else []
-    if not calendar:
-        raise NoTradingDays("모든 종목에 종가가 있는 날 없음")
+def _up(value: Decimal) -> int:
+    """원 단위 올림. 비용 항목마다 한 번 (비용을 낮춰 잡지 않기, D139)."""
+    return int(value.to_integral_value(ROUND_CEILING))
+
+
+def _dec(value: int | float) -> Decimal:
+    return Decimal(repr(value))
+
+
+def fx_on(fx: list[FxBar], day: str) -> tuple[str, Decimal]:
+    """거래일 day의 환율 = 봉 중 날짜 < day 마지막 (D140). 없거나 7일 넘게 오래되면 NoFxRate."""
+    picked = None
+    for d, rate in fx:
+        if d < day and (picked is None or d > picked[0]):
+            picked = (d, rate)
+    if picked is None:
+        raise NoFxRate(f"{day} 전 환율 없음")
+    if (date.fromisoformat(day) - date.fromisoformat(picked[0])).days > FX_MAX_AGE_DAYS:
+        raise NoFxRate(f"{day} 전 마지막 환율 {picked[0]}이 {FX_MAX_AGE_DAYS}일 넘게 오래됨")
+    return picked[0], _dec(picked[1])
+
+
+def cost_rows(costs: dict[str, list[dict]], day: str) -> dict[str, dict]:
+    """비용 표 사본(inputs.costs.table)에서 표마다 from ≤ day 마지막 행. guardrails.cost_rows()와 같은 규칙."""
+    out = {}
+    for name, rows in costs.items():
+        hit = [r for r in rows if r["from"] <= day]
+        if not hit:
+            raise ValueError(f"비용 표 {name}: {day}에 적용할 행 없음")
+        out[name] = hit[-1]
+    return out
+
+
+def _costs(market: str, side: str, n: int, p: Decimal, r: Decimal, rows: dict[str, dict]) -> dict[str, int]:
+    """한 거래의 비용 항목 (D139). n 주, p 체결가(시장 통화), r 환율(국내 1). 항목마다 원 단위 올림 한 번."""
+    big_n = n * p
+    g = big_n * r
+    commission = _up(g * _dec(rows["commission_bps"][side]) / 10_000)
+    if market == "kr":
+        tax = _up(g * _dec(rows["sell_tax_bps"][KR_TAX_COLUMN]) / 10_000) if side == "sell" else 0
+        return {"commission": commission, "tax": tax, "total": commission + tax}
+    if side == "sell":
+        sec = _up(big_n * _dec(rows["sec_fee_per_million_usd"]["rate"]) / 1_000_000 * r)
+        taf_row = rows["taf_per_share_usd"]
+        taf = _up(min(n * _dec(taf_row["rate"]), _dec(taf_row["cap"])) * r)
+    else:
+        sec = taf = 0
+    fx = _up(g * _dec(rows["fx_spread_bps"]["value"]) / 10_000)
+    return {"commission": commission, "sec_fee": sec, "taf": taf, "fx": fx,
+            "total": commission + sec + taf + fx}
+
+
+def _zero_costs(market: str) -> dict[str, int]:
+    keys = ("commission", "tax") if market == "kr" else ("commission", "sec_fee", "taf", "fx")
+    return {**{k: 0 for k in keys}, "total": 0}
+
+
+def _deal(market: str, side: str, n: int, p: Decimal, r: Decimal, rows: dict[str, dict]) -> dict[str, Any]:
+    """{"gross_krw", "costs_krw", "amount_krw"}. 매수 = gross + 비용, 매도 = gross − 비용 (원 정수)."""
+    gross = _won(n * p * r)
+    costs = _costs(market, side, n, p, r, rows)
+    amount = gross + costs["total"] if side == "buy" else gross - costs["total"]
+    return {"gross_krw": gross, "costs_krw": costs, "amount_krw": amount}
+
+
+def _shares(market: str, budget: Decimal, p: Decimal, r: Decimal, rows: dict[str, dict]) -> int:
+    """매수 총액(비용 포함) ≤ 예산인 가장 큰 정수 주 (D138). 올림 비용 때문에 위에서 1씩 내려온다."""
+    n = int((budget / (p * r)).to_integral_value(ROUND_FLOOR)) + 1
+    while n > 0 and _deal(market, "buy", n, p, r, rows)["amount_krw"] > budget:
+        n -= 1
+    return n
+
+
+def run(
+    strategy: Strategy,
+    bars: dict[str, list[DayBar]],
+    codes: list[str],
+    capital_krw: int,
+    costs: dict[str, list[dict]],
+    fx: list[FxBar] | None,
+) -> dict:
+    """{"trades": [Trade], "equity": [["YYYY-MM-DD", int원], ...]}. 규칙은 L1d.arch.md 1~5절.
+
+    costs = inputs.costs.table 사본(표 이름 → 행). fx = 국내 None, 미국 필수 (원/달러 일별 봉).
+    """
+    market = strategy.market
+    if (market == "us") != (fx is not None):
+        raise ValueError("fx는 미국만, 미국은 필수")
+    table: dict[str, dict[str, tuple[Decimal | None, Decimal]]] = {}
+    for c in codes:
+        table[c] = {}
+        for d, o, cl in bars[c]:
+            if o is not None and not o > 0:
+                raise ValueError(f"{c} {d}: 시가는 None 또는 양수여야 함 ({o!r})")
+            table[c][d] = (None if o is None else _dec(o), _dec(cl))
+    calendar = sorted(set.intersection(*(set(table[c]) for c in codes))) if codes else []
+    if len(calendar) < 2:
+        raise NoTradingDays("모든 종목에 종가가 있는 날이 2일 미만")
+
+    def rate(day: str) -> Decimal:
+        return Decimal(1) if fx is None else fx_on(fx, day)[1]
 
     capital = Decimal(capital_krw)
-    size_pct = Decimal(repr(strategy.position_size_pct))
-    stop_pct = Decimal(repr(strategy.stop_loss_pct))
+    size_pct = _dec(strategy.position_size_pct)
+    stop_pct = _dec(strategy.stop_loss_pct)
+    budget = capital * size_pct / 100  # 종목 예산 고정 (D138). 현금이 남아도 늘지 않는다
+    cash = capital_krw  # 원 정수. 모든 금액이 정수라 원 오차 0
     trades: list[dict] = []
-    equity: list[list] = []
+    holdings: dict[str, dict[str, Any]] = {}  # code → {"shares": int, "entry": Decimal}
+    buy_waiting: list[str] = []  # 체결을 기다리는 매수 (후보 순)
+    stop_waiting: dict[str, dict[str, Any]] = {}  # code → {"signal_date", "signal_close"}
 
-    # D1: 종목마다 capital × P / 100 을 그날 종가에 산다 (소수 수량)
-    d1 = calendar[0]
-    amount = capital * size_pct / 100
-    holdings: dict[str, dict[str, Decimal]] = {}
-    cash = capital
-    for code in codes:
-        price = closes[code][d1]
-        shares = amount / price
-        holdings[code] = {"shares": shares, "entry": price}
-        cash -= amount
-        trades.append({
-            "date": d1, "code": code, "action": "buy",
-            "price": float(price), "shares": float(shares), "amount_krw": _won(amount),
-            "reason": {"entry": strategy.entry, "position_size_pct": strategy.position_size_pct},
-        })
+    def buy_reason() -> dict[str, Any]:
+        return {"entry": strategy.entry, "position_size_pct": strategy.position_size_pct,
+                "budget_krw": int(budget.to_integral_value(ROUND_FLOOR))}
 
-    for i, day in enumerate(calendar):
-        if i > 0:  # 손절: 종가 × 100 ≤ 산 값 × (100 − S). 판 자리는 다시 채우지 않는다
-            for code in codes:
-                held = holdings.get(code)
-                if held is None:
-                    continue
-                price = closes[code][day]
-                if price * 100 <= held["entry"] * (100 - stop_pct):
-                    proceeds = held["shares"] * price
-                    cash += proceeds
-                    del holdings[code]
-                    trades.append({
-                        "date": day, "code": code, "action": "stop",
-                        "price": float(price), "shares": float(held["shares"]),
-                        "amount_krw": _won(proceeds),
-                        "reason": {
-                            "entry_price": float(held["entry"]),
-                            "stop_loss_pct": strategy.stop_loss_pct,
-                            "threshold": float(held["entry"] * (100 - stop_pct) / 100),
-                        },
-                    })
-        value = cash + sum((h["shares"] * closes[c][day] for c, h in holdings.items()), Decimal(0))
-        equity.append([day, _won(value)])
+    # D0 = as_of: 판단만. 종목마다 매수 주문 (as_of 순위가 그날 종가 시가총액이라 그날 시가 매수는 미래 정보)
+    d0 = calendar[0]
+    buy_waiting = list(codes)
+    equity: list[list] = [[d0, capital_krw]]
 
+    for day in calendar[1:]:
+        r = rate(day)
+        rows = cost_rows(costs, day)
+        fx_rate = None if fx is None else float(r)
+
+        # ① 시가 체결: 매수 → 손절, 종목은 후보 순. 시가 None이면 주문이 남는다
+        for code in list(buy_waiting):
+            o = table[code][day][0]
+            if o is None:
+                continue
+            buy_waiting.remove(code)
+            n = _shares(market, budget, o, r, rows)
+            if n == 0:
+                trades.append({
+                    "date": day, "code": code, "action": "skip", "price": float(o), "shares": 0,
+                    "amount_krw": 0, "gross_krw": 0, "costs_krw": _zero_costs(market), "fx_rate": fx_rate,
+                    "virtual": False, "signal_date": d0, "reason": {**buy_reason(), "why": "budget"},
+                })
+                continue
+            deal = _deal(market, "buy", n, o, r, rows)
+            cash -= deal["amount_krw"]
+            holdings[code] = {"shares": n, "entry": o}
+            trades.append({
+                "date": day, "code": code, "action": "buy", "price": float(o), "shares": n, **deal,
+                "fx_rate": fx_rate, "virtual": False, "signal_date": d0, "reason": buy_reason(),
+            })
+        for code in codes:
+            order = stop_waiting.get(code)
+            o = table[code][day][0]
+            if order is None or o is None:
+                continue
+            del stop_waiting[code]
+            held = holdings.pop(code)
+            deal = _deal(market, "sell", held["shares"], o, r, rows)
+            cash += deal["amount_krw"]
+            trades.append({
+                "date": day, "code": code, "action": "stop", "price": float(o), "shares": held["shares"], **deal,
+                "fx_rate": fx_rate, "virtual": False, "signal_date": order["signal_date"],
+                "reason": {
+                    "entry_price": float(held["entry"]),
+                    "stop_loss_pct": strategy.stop_loss_pct,
+                    "threshold": float(held["entry"] * (100 - stop_pct) / 100),
+                    "signal_close": order["signal_close"],
+                },
+            })
+
+        # ② 종가 판단: 들고 있고 손절 주문이 없는 종목. 기준 = 체결가, 시장 통화 (환율 무관)
+        for code in codes:
+            held = holdings.get(code)
+            if held is None or code in stop_waiting:
+                continue
+            close = table[code][day][1]
+            if close * 100 <= held["entry"] * (100 - stop_pct):
+                stop_waiting[code] = {"signal_date": day, "signal_close": float(close)}
+
+        # ③ 종가 평가 = 청산 가치: 현금 + 보유 종목마다 그날 종가로 판 금액(비용 뺌) (D141)
+        value = cash + sum(
+            _deal(market, "sell", h["shares"], table[c][day][1], r, rows)["amount_krw"] for c, h in holdings.items()
+        )
+        equity.append([day, value])
+
+    # 기간 끝: 후보 순으로 못 산 매수는 skip(no_open), 보유분은 end(가상 매도, 현금 변화 없음)
     last = calendar[-1]
-    for code in codes:  # 기간 끝 평가 — 매도 아님, 현금 변화 없음
+    r = rate(last)
+    rows = cost_rows(costs, last)
+    for code in codes:
+        if code in buy_waiting:
+            trades.append({
+                "date": last, "code": code, "action": "skip", "price": None, "shares": 0,
+                "amount_krw": 0, "gross_krw": 0, "costs_krw": _zero_costs(market), "fx_rate": None,
+                "virtual": False, "signal_date": d0, "reason": {**buy_reason(), "why": "no_open"},
+            })
+            continue
         held = holdings.get(code)
         if held is None:
             continue
-        price = closes[code][last]
+        close = table[code][last][1]
+        order = stop_waiting.get(code)
         trades.append({
-            "date": last, "code": code, "action": "end",
-            "price": float(price), "shares": float(held["shares"]),
-            "amount_krw": _won(held["shares"] * price), "reason": {},
+            "date": last, "code": code, "action": "end", "price": float(close), "shares": held["shares"],
+            **_deal(market, "sell", held["shares"], close, r, rows),
+            "fx_rate": None if fx is None else float(r), "virtual": True, "signal_date": None,
+            "reason": {} if order is None else {"pending": {"action": "stop", **order}},
         })
 
     return {"trades": trades, "equity": equity}

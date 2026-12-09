@@ -6,7 +6,7 @@
 closes()·bars()는 요청한 종목이 전부 성공해야 반환한다. 하나라도 실패하면 PriceError (부분 결과 없음).
 
 - closes(): 엔진 v1용 종가만. 옛 캐시 `{source}/{market}/…` 그대로 (L1c에서 안 바꿈)
-- bars()·fx(): 엔진 v2(L1d)용 시가·종가, 일별 환율 (L1c). 캐시 `{source}/bars/{market}/…`·`{source}/fx/…`,
+- bars()·fx(): 엔진 v2(L1d)용 시가·종가, 일별 환율 (L1c, 시리즈 표 FX_SERIES D140). 캐시 `{source}/bars/{market}/…`·`{source}/fx/{시리즈}_…`,
   파일에 "format": 2 + 내용 지문(sha256). 읽을 때 지문이 내용과 다르면 거부 — 다시 받아 덮어쓰지 않는다
 """
 from __future__ import annotations
@@ -21,7 +21,7 @@ from typing import Any, Callable, Protocol
 Bar = tuple[str, float]  # ("YYYY-MM-DD", 종가). 날짜 오름차순. 엔진 v1
 # ("YYYY-MM-DD", 시가 | None, 종가). 엔진 v2. 시가 None = 그날 시초 체결 없음(거래정지 등, FDR 국내는 0으로 줌)
 DayBar = tuple[str, float | None, float]
-FxBar = tuple[str, float]  # ("YYYY-MM-DD", 환율 종가). 날짜는 출처가 준 그대로 (L1c 보고: 야후 FX 날짜 기준)
+FxBar = tuple[str, float]  # ("YYYY-MM-DD", 환율). 날짜는 출처가 준 그대로. 거래일에 맞추는 규칙은 엔진 (D140)
 
 API_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_CACHE_DIR = API_DIR / "data" / "prices"
@@ -30,7 +30,14 @@ FAKE_FX_PATH = API_DIR / "fixtures" / "fake_fx.json"
 
 EDGE_TOLERANCE = timedelta(days=7)  # 첫·마지막 날짜가 기간 끝에서 이보다 멀면 받다 만 것으로 본다
 CACHE_FORMAT = 2  # bars()·fx() 캐시 형식. closes() 옛 파일엔 형식 칸 없음
-FX_PAIRS = {"USD/KRW"}  # 받는 환율은 이 표만 (외부 호출 대상을 고정, D76 방식)
+# 백테스트 환율 시리즈 (D140). 키 = guardrails/costs.yaml `fx.source` 값 — 값이 바뀌면 코드 변경 없이 따라간다.
+# 받는 환율은 이 표만 (외부 호출 대상을 고정, D76 방식). symbol = FDR 심볼, column = 값 열, file = 캐시 파일 이름 앞부분
+FX_SERIES: dict[str, dict[str, str]] = {
+    # 야후 USD/KRW. 봉이 런던 자정 기준이라 영국 서머타임 동안 날짜가 하루 밀림 (알려진 한계, L1c 실측)
+    "fdr": {"symbol": "USD/KRW", "column": "Close", "file": "USD-KRW"},
+    # FRED DEXKOUS = 뉴욕 정오 매입률, 뉴욕 영업일 날짜. 미국 공휴일은 빈 값(NaN → 뺌) 또는 전날 값
+    "fred_dexkous": {"symbol": "FRED:DEXKOUS", "column": "DEXKOUS", "file": "FRED-DEXKOUS"},
+}
 
 
 class PriceError(Exception):
@@ -48,7 +55,7 @@ class PriceSource(Protocol):
 
     def bars(self, market: str, codes: list[str], start: str, end: str) -> dict[str, list[DayBar]]: ...
 
-    def fx(self, pair: str, start: str, end: str) -> list[FxBar]: ...
+    def fx(self, series: str, start: str, end: str) -> list[FxBar]: ...
 
 
 def fingerprint(rows: list) -> str:
@@ -57,18 +64,18 @@ def fingerprint(rows: list) -> str:
     return "sha256:" + hashlib.sha256(blob.encode()).hexdigest()
 
 
-def _fdr_fetch(code: str, start: str, end: str) -> list[Bar]:
-    """FinanceDataReader 일봉 `Close`. 모든 실패는 PriceError."""
+def _fdr_fetch(code: str, start: str, end: str, column: str = "Close") -> list[Bar]:
+    """FinanceDataReader 일봉 한 열(기본 `Close`). 값이 NaN인 날은 뺀다. 모든 실패는 PriceError."""
     try:
         import FinanceDataReader as fdr  # 지연 import: 앱 시작·테스트에서 pandas를 안 불러옴 (D35)
 
         # 미국(야후) 소스는 end가 그날을 빼므로 하루 뒤까지 받고 아래에서 end로 자른다
         until = (date.fromisoformat(end) + timedelta(days=1)).isoformat()
         df = fdr.DataReader(code, start, until)
-        if df is None or "Close" not in getattr(df, "columns", []):
-            raise PriceError(f"{code}: Close 열 없음")
+        if df is None or column not in getattr(df, "columns", []):
+            raise PriceError(f"{code}: {column} 열 없음")
         bars: list[Bar] = []
-        for ts, close in df["Close"].items():
+        for ts, close in df[column].items():
             day = ts.strftime("%Y-%m-%d")
             if day < start or day > end or close != close:  # close != close → NaN
                 continue
@@ -79,6 +86,14 @@ def _fdr_fetch(code: str, start: str, end: str) -> list[Bar]:
         raise PriceError(f"{code}: {type(e).__name__}: {e}") from None
     _check(code, bars, start, end)
     return bars
+
+
+def _fdr_fx_fetch(symbol: str, start: str, end: str) -> list[FxBar]:
+    """FX_SERIES 심볼 하나의 일별 값. 열은 표가 정한다 (야후 `Close`, FRED `DEXKOUS`)."""
+    column = next((s["column"] for s in FX_SERIES.values() if s["symbol"] == symbol), None)
+    if column is None:
+        raise PriceError(f"{symbol}: 받지 않는 환율")
+    return _fdr_fetch(symbol, start, end, column)
 
 
 def _check(code: str, bars: list[Bar], start: str, end: str) -> None:
@@ -172,7 +187,7 @@ class FdrPrices:
         cache_dir: Path = DEFAULT_CACHE_DIR,
         fetch: Callable[[str, str, str], list[Bar]] = _fdr_fetch,
         fetch_bars: Callable[[str, str, str], list[DayBar]] = _fdr_day_bars,
-        fetch_fx: Callable[[str, str, str], list[FxBar]] = _fdr_fetch,  # 환율도 `Close` 한 열이라 같은 함수
+        fetch_fx: Callable[[str, str, str], list[FxBar]] = _fdr_fx_fetch,  # (FDR 심볼, start, end)
     ) -> None:
         self.cache_dir = cache_dir
         self.fetch = fetch
@@ -245,21 +260,25 @@ class FdrPrices:
             _write_once(path, key, [[d, o, c] for d, o, c in got], stamp)
         return {code: out[code] for code in codes}
 
-    def fx(self, pair: str, start: str, end: str) -> list[FxBar]:
-        """일별 환율 종가 (엔진 v2 원화 환산). 날짜는 출처가 준 그대로 — 맞추는 규칙은 엔진 쪽 (L1d)."""
-        if pair not in FX_PAIRS:
-            raise PriceError(f"{pair}: 받지 않는 환율")
-        key = {"source": self.name, "kind": "fx", "pair": pair, "start": start, "end": end}
-        path = self.cache_dir / self.name / "fx" / f"{pair.replace('/', '-')}_{start}_{end}.json"
+    def fx(self, series: str, start: str, end: str) -> list[FxBar]:
+        """일별 환율 (엔진 v2 원화 환산). series = FX_SERIES 키(가드레일 fx.source). 표에 없으면 받기 없이 PriceError.
+
+        날짜는 출처가 준 그대로 — 거래일에 맞추는 규칙은 엔진 쪽 (D140). 시리즈마다 캐시 경로·키가 달라 안 섞인다.
+        """
+        if series not in FX_SERIES:
+            raise PriceError(f"{series}: 받지 않는 환율 시리즈")
+        spec = FX_SERIES[series]
+        key = {"source": self.name, "kind": "fx", "series": series, "pair": spec["symbol"], "start": start, "end": end}
+        path = self.cache_dir / self.name / "fx" / f"{spec['file']}_{start}_{end}.json"
         rows = _read_cache(path, key)
         if rows is not None:
             return [(d, float(r)) for d, r in rows]
         try:
-            got = self.fetch_fx(pair, start, end)
+            got = self.fetch_fx(spec["symbol"], start, end)
         except PriceError:
             raise
         except Exception as e:
-            raise PriceError(f"{pair}: {type(e).__name__}: {e}") from None
+            raise PriceError(f"{spec['symbol']}: {type(e).__name__}: {e}") from None
         _write_once(path, key, [[d, r] for d, r in got], _utc_stamp())
         return got
 
@@ -300,12 +319,13 @@ class FakePrices:
             ]
         return out
 
-    def fx(self, pair: str, start: str, end: str) -> list[FxBar]:
-        """가짜 환율 (fixtures/fake_fx.json). 실제 값 아님."""
+    def fx(self, series: str, start: str, end: str) -> list[FxBar]:
+        """가짜 환율 (fixtures/fake_fx.json의 USD/KRW). 실제 값 아님. 시리즈가 FX_SERIES에 있으면 어느 것이든 같은 값 (D140)."""
+        if series not in FX_SERIES:
+            raise PriceError(f"{series}: 받지 않는 환율 시리즈")
         data = json.loads(self.fx_path.read_text(encoding="utf-8"))
-        if pair not in data["rates"]:
-            raise PriceError(f"{pair}: 가짜 픽스처에 없음")
-        return [(d, float(r)) for d, r in zip(data["dates"], data["rates"][pair]) if start <= d <= end]
+        rates = data["rates"]["USD/KRW"]
+        return [(d, float(r)) for d, r in zip(data["dates"], rates) if start <= d <= end]
 
 
 def price_source() -> PriceSource:

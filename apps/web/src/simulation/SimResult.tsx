@@ -1,6 +1,6 @@
 import type { Run } from "../api";
 import { formatAbsPct, formatSignedPct, formatSignedWon, formatWon } from "../format";
-import { TEXT } from "./simText";
+import { noteOf, TEXT } from "./simText";
 
 /** 최종 금액 + 손익 한 줄 + 안내. 상승·하락색은 손익 줄에만 (S3a.design 2-2) */
 export default function SimResult({ run }: { run: Run }) {
@@ -25,7 +25,7 @@ export default function SimResult({ run }: { run: Run }) {
         </span>
         <span className="sim-sr">{spoken}</span>
       </p>
-      <p className="sim-note">{run.market === "us" ? TEXT.noteUs : TEXT.noteKr}</p>
+      <p className="sim-note">{noteOf(run)}</p>
     </div>
   );
 }

@@ -9,7 +9,8 @@ export function buyOf(trades: readonly Trade[], code: string): Trade | undefined
 }
 
 export interface Detail {
-  /** 그날 종가 (시장 통화). buy는 산 값과 같아서 따로 두지 않는다 */
+  /** 종가 (시장 통화). 손절은 판단한 날 종가(v2 reason.signal_close, v1은 그날 종가 = price).
+   *  buy는 산 값과 같아서 따로 두지 않는다 */
   close?: number;
   /** 산 값 (시장 통화) */
   entry?: number;
@@ -26,7 +27,7 @@ export function detailOf(trades: readonly Trade[], trade: Trade): Detail {
   const pnlKrw = buy ? trade.amount_krw - buy.amount_krw : undefined;
   if (trade.action === "stop") {
     return {
-      close: trade.price,
+      close: trade.reason.signal_close ?? trade.price,
       entry: trade.reason.entry_price ?? buy?.price,
       threshold: trade.reason.threshold,
       pnlKrw,

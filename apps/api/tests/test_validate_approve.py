@@ -24,7 +24,7 @@ def _count(table, where="1"):
 def _proposal(client):
     client.post("/api/onboarding", json=US_EXPERT)
     run = client.post("/api/runs").json()["run"]
-    assert run["summary"]["final_krw"] == 10_030_000
+    assert run["summary"]["final_krw"] == 10_083_427
     return run, client.get("/api/proposals/latest").json()["proposal"]
 
 
@@ -40,11 +40,11 @@ def _validated(client):
 def test_validate_numbers(client):
     run, p = _validated(client)
     v = p["validation"]
-    assert v["current"] == {"final_krw": 10_030_000, "pnl_krw": 30_000, "pnl_pct": 0.3}
-    assert v["proposed"]["final_krw"] == 9_730_000 and v["proposed"]["pnl_krw"] == -270_000
-    assert v["proposed"]["pnl_pct"] == -2.7
+    assert v["current"] == {"final_krw": 10_083_427, "pnl_krw": 83_427, "pnl_pct": 0.83}
+    assert v["proposed"]["final_krw"] == 9_842_297 and v["proposed"]["pnl_krw"] == -157_703
+    assert v["proposed"]["pnl_pct"] == -1.58
     assert p["status"] == "pending"
-    # 저장: runs에 validation 1행, 기준 버전·제안 id, NVIDIA 1월 7일 $40에 손절 240만 원
+    # 저장: runs에 validation 1행, 기준 버전·제안 id, NVIDIA 1월 7일 종가 판단 → 1월 8일 시가 $40 손절 (엔진 v2)
     rows = _q("SELECT * FROM runs WHERE kind = 'validation'")
     assert len(rows) == 1 and rows[0]["id"] == v["run_id"]
     r = rows[0]
@@ -53,7 +53,9 @@ def test_validate_numbers(client):
     assert inputs["strategy"]["stop_loss_pct"] == 12
     stops = [t for t in json.loads(r["trades"]) if t["action"] == "stop"]
     assert [(t["code"], t["date"], t["price"], t["amount_krw"]) for t in stops] == [
-        ("NVDA", "2025-01-07", 40.0, 2_400_000)]
+        ("NVDA", "2025-01-08", 40.0, 2_381_944)]
+    assert inputs["conditions_key"] == json.loads(_q("SELECT inputs FROM runs WHERE id = ?", (run["id"],))[0][0])[
+        "conditions_key"]
     # 새로 불러와도 같음
     assert client.get("/api/proposals/latest").json()["proposal"] == p
 
@@ -81,6 +83,41 @@ def test_validate_conditions_changed_409(client):
     assert _count("runs", "kind = 'validation'") == 0
 
 
+def _set_evidence_inputs(change):
+    conn = db.connect()
+    try:
+        with conn:  # 테스트 DB에서만
+            row = conn.execute("SELECT id, inputs FROM runs").fetchone()
+            inputs = json.loads(row["inputs"])
+            change(inputs)
+            conn.execute("UPDATE runs SET inputs = ? WHERE id = ?", (json.dumps(inputs), row["id"]))
+    finally:
+        conn.close()
+
+
+def test_validate_v1_evidence_409(client):
+    """엔진 v1 근거 실행 → 조건 다름 (D144, arch 11절 #18)."""
+    _, p = _proposal(client)
+
+    def to_v1(inputs):
+        for key in ("conditions_key", "window", "fill", "quantity", "fx", "costs"):
+            inputs.pop(key)
+        inputs["engine_version"] = 1
+    _set_evidence_inputs(to_v1)
+    res = client.post(f"/api/proposals/{p['id']}/validate")
+    assert res.status_code == 409 and res.json() == {"detail": "conditions_changed"}
+    assert _count("runs", "kind = 'validation'") == 0
+
+
+def test_validate_conditions_key_only_differs_409(client):
+    """SAME_CONDITIONS 5개가 같아도 conditions_key(비용 표 등)가 다르면 409 (D144)."""
+    _, p = _proposal(client)
+    _set_evidence_inputs(lambda inputs: inputs.__setitem__("conditions_key", "sha256:" + "0" * 64))
+    res = client.post(f"/api/proposals/{p['id']}/validate")
+    assert res.status_code == 409 and res.json() == {"detail": "conditions_changed"}
+    assert _count("runs", "kind = 'validation'") == 0
+
+
 def test_validate_prices_unavailable_503(client, tmp_path):
     _, p = _proposal(client)
 
@@ -90,7 +127,8 @@ def test_validate_prices_unavailable_503(client, tmp_path):
     class Offline(prices.FdrPrices):
         name = "fake"  # 시세 소스 조건은 같게, 받기만 실패
 
-    app.dependency_overrides[prices.price_source] = lambda: Offline(tmp_path / "prices", fetch=offline)
+    app.dependency_overrides[prices.price_source] = lambda: Offline(
+        tmp_path / "prices", fetch=offline, fetch_bars=offline, fetch_fx=offline)
     try:
         res = client.post(f"/api/proposals/{p['id']}/validate")
     finally:

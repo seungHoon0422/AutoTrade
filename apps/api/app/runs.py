@@ -1,27 +1,33 @@
 """실행 1회 조립 (D28·D32): 하네스 읽기 → 조건·종목 → 시세 → 엔진 → 평가 → INSERT.
 
 예외가 나면 INSERT 없음. 시세 캐시는 prices.py 규칙으로 이미 all-or-nothing.
+엔진 v2(L1d): 조건 = guardrails.conditions() 한 묶음, 시가·종가 bars + 미국은 환율 시리즈 (D137~D144).
+옛 v1 실행 행은 고치지 않고 그대로 읽는다 (D8·D28).
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import sqlite3
+from datetime import date, timedelta
 from typing import Any
 
 from . import backtest, guardrails
 from .db import utc_now
 from .guardrails import evaluate
-from .prices import Bar, PriceError, PriceSource
+from .prices import PriceError, PriceSource, fingerprint
+
+FX_LEAD_DAYS = 14  # 환율은 구간 시작 14일 전부터 받는다 (첫 체결일 전 값 확보, D140)
 
 
 class NoAgent(Exception):
     """하네스 버전이 없음 (진단 전)."""
 
 
-def prices_hash(prices: dict[str, list[Bar]]) -> str:
+def prices_hash(prices: dict[str, list[tuple]]) -> str:
+    """시세 지문. 봉 칸 수와 무관(v1 [날짜, 종가] = 예전과 같은 JSON, v2 [날짜, 시가, 종가])."""
     blob = json.dumps(
-        {c: [[d, p] for d, p in bars] for c, bars in prices.items()},
+        {c: [list(b) for b in bars] for c, bars in prices.items()},
         sort_keys=True,
         separators=(",", ":"),
     )
@@ -36,21 +42,23 @@ class ConditionsChanged(Exception):
     """검증 실행의 계산 조건이 근거 실행과 다름 (D53). INSERT 없음."""
 
 
-# 근거 실행과 같아야 하는 inputs 값 (D53). 다른 건 바꾼 키 하나뿐 (절대 규칙 3)
+# 근거 실행과 같아야 하는 inputs 값 (D53). 다른 건 바꾼 키 하나뿐 (절대 규칙 3).
+# 근거 inputs에 conditions_key가 있으면 그것도 같아야 한다 (비용 표·체결 규칙이 바뀐 뒤 같은 조건인 척 못 하게, D144)
 SAME_CONDITIONS = ("engine_version", "period", "capital_krw", "universe_as_of", "price_source")
 
 
 def _conditions(strategy: backtest.Strategy, source: PriceSource) -> dict[str, Any]:
-    """시세를 받기 전에 정해지는 계산 조건 (기간·금액·종목 후보 = 가드레일)."""
-    cond = guardrails.backtest()
-    uni = guardrails.universe(strategy.market)
+    """시세를 받기 전에 정해지는 계산 조건 = guardrails.conditions() + 고른 종목 (구간은 마지막 하나, D136)."""
+    cond = guardrails.conditions(strategy.market, None, engine_version=backtest.ENGINE_VERSION,
+                                 price_source=source.name)
+    if (cond["fill"], cond["quantity"]) != (backtest.FILL, backtest.QUANTITY):
+        raise RuntimeError(f"가드레일 체결 규칙 {cond['fill']}/{cond['quantity']} ≠ 엔진 "
+                           f"{backtest.FILL}/{backtest.QUANTITY}")
+    win = cond["window"]
     return {
-        "engine_version": backtest.ENGINE_VERSION,
-        "period": {"start": cond["period"]["start"], "end": cond["period"]["end"]},
-        "capital_krw": cond["capital_krw"],
-        "universe_as_of": uni["as_of"],
-        "price_source": source.name,
-        "symbols": backtest.pick_symbols(strategy, uni["symbols"]),
+        **cond,
+        "period": {"start": win["start"], "end": win["end"]},
+        "symbols": backtest.pick_symbols(strategy, guardrails.universe(strategy.market)["symbols"]),
     }
 
 
@@ -63,15 +71,34 @@ def _compute(strategy: backtest.Strategy, c: dict[str, Any], source: PriceSource
     symbols = c["symbols"]
     codes = [s["code"] for s in symbols]
     start, end = c["period"]["start"], c["period"]["end"]
-    prices = source.closes(strategy.market, codes, start, end)
+    bars = source.bars(strategy.market, codes, start, end)
+    fx = None
+    if strategy.market == "us":
+        fx_start = (date.fromisoformat(start) - timedelta(days=FX_LEAD_DAYS)).isoformat()
+        fx = source.fx(c["fx_source"], fx_start, end)
     try:
-        out = backtest.run(strategy, prices, codes, c["capital_krw"])
-    except backtest.NoTradingDays as e:  # 시세에 겹치는 날이 없음 → 시세 실패와 같이 다룬다
+        out = backtest.run(strategy, bars, codes, c["capital_krw"], c["costs_table"], fx)
+    except (backtest.NoTradingDays, backtest.NoFxRate) as e:  # 시세·환율 문제 → 시세 실패와 같이 다룬다
         raise PriceError(str(e)) from None
-    summ = evaluate.summary(out["equity"], c["capital_krw"])
+    days = [d for d, _ in out["equity"]]
+    if days[0] != c["universe_as_of"]:  # 첫 거래일 ≠ 종목 기준일이면 조용히 밀리지 않게 (D137)
+        raise PriceError(f"첫 거래일 {days[0]} ≠ 종목 기준일 {c['universe_as_of']}")
+    summ = evaluate.summary(out["equity"], c["capital_krw"], out["trades"])
+    fx_inputs = None
+    if fx is not None:
+        first, last = backtest.fx_on(fx, days[1]), backtest.fx_on(fx, days[-1])
+        fx_inputs = {
+            "source": source.name,
+            "series": c["fx_source"],
+            "hash": fingerprint(fx),
+            "rule": "last_before_day",
+            "first": [first[0], float(first[1])],
+            "last": [last[0], float(last[1])],
+        }
     inputs = {
         "engine_version": c["engine_version"],
         "period": c["period"],
+        "window": c["window"],
         "capital_krw": c["capital_krw"],
         "market": strategy.market,
         "universe_as_of": c["universe_as_of"],
@@ -83,7 +110,12 @@ def _compute(strategy: backtest.Strategy, c: dict[str, Any], source: PriceSource
             "stop_loss_pct": strategy.stop_loss_pct,
         },
         "symbols": symbols,
-        "prices": {"source": source.name, "hash": prices_hash(prices)},
+        "fill": c["fill"],
+        "quantity": c["quantity"],
+        "prices": {"source": source.name, "fields": ["open", "close"], "hash": prices_hash(bars)},
+        "fx": fx_inputs,
+        "costs": {"table": c["costs_table"], "hash": c["costs_hash"]},
+        "conditions_key": c["conditions_key"],
     }
     return inputs, out, summ
 
@@ -121,8 +153,8 @@ def execute_validation(
 ) -> int:
     """검증 실행 (D53): files(= 기준 files + 제안 변경)로 같은 경로를 돌려 kind='validation' 1행 → run id.
 
-    근거 실행과 SAME_CONDITIONS가 하나라도 다르면 시세를 받기 전에 ConditionsChanged (INSERT 없음).
-    StrategyError / PriceError / sqlite3.IntegrityError(제안당 1번, runs_one_validation).
+    근거 실행과 SAME_CONDITIONS가 하나라도 다르거나, 근거에 conditions_key가 있는데 다르면
+    시세를 받기 전에 ConditionsChanged (INSERT 없음). StrategyError / PriceError / sqlite3.IntegrityError(제안당 1번, runs_one_validation).
     """
     strategy = backtest.parse_strategy(files["strategy.yaml"])
     c = _conditions(strategy, source)
@@ -131,6 +163,8 @@ def execute_validation(
     for key in SAME_CONDITIONS:
         if c[key] != _same(evidence_inputs, key):
             raise ConditionsChanged(key)
+    if "conditions_key" in evidence_inputs and c["conditions_key"] != evidence_inputs["conditions_key"]:
+        raise ConditionsChanged("conditions_key")
     inputs, out, summ = _compute(strategy, c, source)
     with conn:
         cur = conn.execute(
@@ -187,6 +221,7 @@ def to_run(row: sqlite3.Row) -> dict[str, Any]:
         "id": row["id"],
         "created_at": row["created_at"],
         "harness_version": row["harness_version"],
+        "engine_version": inputs["engine_version"],  # 화면이 문구를 고르는 기준 (D144). v1 행 = 1
         "market": inputs["market"],
         "period": inputs["period"],
         "evaluated_on": json.loads(row["equity"])[-1][0],  # 실제 마지막 거래일 (기간 끝 평가일)

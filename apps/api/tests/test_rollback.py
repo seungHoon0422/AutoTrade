@@ -28,7 +28,7 @@ def _us_approved(client):
     client.post(f"/api/proposals/{p['id']}/validate")
     assert client.post(f"/api/proposals/{p['id']}/approve").status_code == 200
     run2 = client.post("/api/runs").json()["run"]
-    assert run2["summary"]["final_krw"] == 9_730_000
+    assert run2["summary"]["final_krw"] == 9_842_297
     return client.get("/api/proposals/latest").json()["proposal"]
 
 
@@ -61,7 +61,7 @@ def test_rollback_copies_files(client):
 
     # 되돌린 규칙으로 돌리면 처음 규칙과 같은 금액
     run3 = client.post("/api/runs").json()["run"]
-    assert run3["harness_version"] == 3 and run3["summary"]["final_krw"] == 10_030_000
+    assert run3["harness_version"] == 3 and run3["summary"]["final_krw"] == 10_083_427
 
 
 def test_rollback_no_agent_409(client):
@@ -124,8 +124,8 @@ def test_history_rollback_row(client):
     assert top["changes"] == [{"key": "stop_loss_pct", "from": 12, "to": 10}]  # 부모(v2)와 비교
     assert top["key_values"] == items[2]["key_values"]
     assert top["proposal"] is None and top["after"] is None
-    assert items[1]["after"]["final_krw"] == 9_730_000 and items[2]["after"]["final_krw"] == 10_030_000
+    assert items[1]["after"]["final_krw"] == 9_842_297 and items[2]["after"]["final_krw"] == 10_083_427
 
     run3 = client.post("/api/runs").json()["run"]
     top = client.get("/api/agent/history").json()["versions"][0]
-    assert top["after"]["run_id"] == run3["id"] and top["after"]["final_krw"] == 10_030_000
+    assert top["after"]["run_id"] == run3["id"] and top["after"]["final_krw"] == 10_083_427

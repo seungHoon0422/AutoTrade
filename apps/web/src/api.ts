@@ -47,25 +47,41 @@ export interface Harness extends Agent {
   locked: Locked;
 }
 
-/** 매매 한 건. runs.trades 저장값 그대로 (D28). 순번 = 배열 인덱스 (D39) */
+/** 매매 한 건. runs.trades 저장값 그대로 (D28). 순번 = 배열 인덱스 (D39).
+ *  엔진 v2(L1d, D142) 키는 선택 필드: v1 실행엔 없다. 화면이 v1·v2를 가르는 기준은 Run.engine_version */
 export interface Trade {
-  date: string; // "YYYY-MM-DD"
+  date: string; // "YYYY-MM-DD". v2: 체결일 (end = 마지막 날, skip = 체결 시도일)
   code: string;
-  /** buy: 산 것 / stop: 손절 / end: 기간 끝 평가(매도 아님). 그 밖의 값이 올 수도 있다 */
+  /** buy: 산 것 / stop: 손절 / end: 기간 끝 평가(매도 아님) / skip(v2): 못 산 것. 그 밖의 값이 올 수도 있다 */
   action: string;
-  /** 그날 종가, 시장 통화 (미국은 달러) */
+  /** v1: 그날 종가. v2: 체결가 = 시가 (end는 마지막 종가, skip은 시가 또는 null). 시장 통화 (미국은 달러) */
   price: number;
-  /** 원화 기준 가상 수량. 화면에 쓰지 않는다 */
+  /** v1: 원화 기준 소수 수량. v2: 정수 주. 화면에 쓰지 않는다 */
   shares: number;
-  /** buy: 낸 돈 / stop: 받은 돈 / end: 마지막 날 값 (원, 환율 제외) */
+  /** buy: 낸 돈 / stop: 받은 돈 / end: 마지막 날 값 (원). v2는 비용 반영(buy 더함, stop·end 뺌), skip 0 */
   amount_krw: number;
-  /** buy: entry·position_size_pct / stop: entry_price·stop_loss_pct·threshold / end: 비어 있음 */
+  /** v2: 비용 전 금액 (원) */
+  gross_krw?: number;
+  /** v2: 비용 항목 (원 정수). 국내 commission·tax, 미국 commission·sec_fee·taf·fx, + total */
+  costs_krw?: Record<string, number>;
+  /** v2: 쓴 원/달러 환율. 국내 null */
+  fx_rate?: number | null;
+  /** v2: end만 true (가상 매도) */
+  virtual?: boolean;
+  /** v2: 판단한 날 (buy·skip = 기간 첫날, stop = 손절 판단일, end = null) */
+  signal_date?: string | null;
+  /** buy: entry·position_size_pct(+v2 budget_krw) / stop: entry_price·stop_loss_pct·threshold(+v2 signal_close)
+   *  / end: 비어 있음 또는 v2 pending / skip: buy 키 + why */
   reason: {
     entry?: string;
     position_size_pct?: number;
+    budget_krw?: number;
+    why?: "budget" | "no_open";
     entry_price?: number;
     stop_loss_pct?: number;
     threshold?: number;
+    signal_close?: number;
+    pending?: { action: string; signal_date: string; signal_close: number };
   };
 }
 
@@ -74,6 +90,8 @@ export interface Run {
   id: number;
   created_at: string; // ISO8601 UTC
   harness_version: number;
+  /** 계산한 엔진 버전 (D144). 1 = 그날 종가 체결·비용 없음, 2 = 다음 거래일 시가 체결·비용 반영. 문구를 고르는 기준 */
+  engine_version: number;
   market: Market;
   period: { start: string; end: string }; // "YYYY-MM-DD"
   /** 실제 마지막 거래일 = 기간 끝 평가일. 휴장 때문에 period.end보다 이를 수 있다 */

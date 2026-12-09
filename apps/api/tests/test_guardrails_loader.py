@@ -56,7 +56,7 @@ def test_conditions_bundle_for_window():
     us = guardrails.conditions("us", "2023", engine_version=2, price_source="fdr")
     assert kr["window"] == {"id": "2023", "start": "2023-01-02", "end": "2023-12-31"}
     assert (kr["universe_as_of"], us["universe_as_of"]) == ("2023-01-02", "2023-01-03")
-    assert (kr["fx_source"], us["fx_source"]) == (None, "fdr")
+    assert (kr["fx_source"], us["fx_source"]) == (None, "fred_dexkous")
     assert (kr["fill"], kr["quantity"], kr["capital_krw"]) == ("next_open", "whole_shares", 10_000_000)
     assert set(kr["costs_table"]) == {"commission_bps", "sell_tax_bps"}
     assert set(us["costs_table"]) == {"commission_bps", "sec_fee_per_million_usd", "taf_per_share_usd", "fx_spread_bps"}

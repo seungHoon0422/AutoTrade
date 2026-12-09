@@ -2,7 +2,7 @@ import { useEffect, useId, useRef } from "react";
 import type { Run, Trade } from "../api";
 import { formatDate, formatPrice, formatSignedWon, formatWon } from "../format";
 import { detailOf } from "./decisions";
-import { TEXT } from "./decisionText";
+import { closeLabelOf, noteOf, sentenceOf, TEXT } from "./decisionText";
 
 interface Props {
   run: Run;
@@ -51,32 +51,22 @@ export default function DecisionList({ run, openIndex, onToggle }: Props) {
           );
         })}
       </ol>
-      <p className="sim-note dec-note">{run.market === "us" ? TEXT.noteUs : TEXT.noteKr}</p>
+      <p className="sim-note dec-note">{noteOf(run)}</p>
     </>
   );
-}
-
-function sentence(trade: Trade): string | null {
-  const r = trade.reason;
-  if (trade.action === "buy" && r.position_size_pct !== undefined) {
-    return r.entry === "first_day_equal" ? TEXT.buyFirstDay(r.position_size_pct) : TEXT.buy(r.position_size_pct);
-  }
-  if (trade.action === "stop" && r.stop_loss_pct !== undefined) return TEXT.stop(r.stop_loss_pct);
-  if (trade.action === "end") return TEXT.end;
-  return null;
 }
 
 /** 문장 하나 + 값 몇 개. 목록 금액은 다시 적지 않는다. 상승·하락색은 손익 값에만 */
 function DecisionDetail({ run, trade }: { run: Run; trade: Trade }) {
   const d = detailOf(run.trades, trade);
-  const text = sentence(trade);
+  const text = sentenceOf(run, trade);
   const price = (v: number) => formatPrice(v, run.market);
 
   return (
     <>
       {text && <p className="dec-sentence">{text}</p>}
       <dl className="dec-values">
-        {d.close !== undefined && <Pair label={TEXT.close} value={price(d.close)} />}
+        {d.close !== undefined && <Pair label={closeLabelOf(run, trade.action)} value={price(d.close)} />}
         {d.entry !== undefined && <Pair label={TEXT.entry} value={price(d.entry)} />}
         {d.threshold !== undefined && <Pair label={TEXT.threshold} value={price(d.threshold)} />}
         {d.pnlKrw !== undefined && <PnlPair value={d.pnlKrw} />}

@@ -24,7 +24,8 @@
 /* 줄 전체가 버튼. 글자는 ink-900(파랑 아님), 펼쳐도 굵기·색·배경 그대로 */
 .dec-row {
   display: grid;
-  grid-template-columns: var(--dec-date-w) minmax(0, 1fr) var(--dec-action-w) auto;
+  /* 금액 칸 최소 폭: 금액 글자 길이가 달라도 할 일 칸이 줄마다 같은 자리에 오게 */
+  grid-template-columns: var(--dec-date-w) minmax(0, 1fr) var(--dec-action-w) minmax(9em, auto);
   column-gap: var(--sp-4);
   align-items: baseline;
   width: 100%;

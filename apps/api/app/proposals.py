@@ -125,19 +125,21 @@ def after_run(conn: sqlite3.Connection, user_id: int, run_id: int, source: Price
     except backtest.StrategyError:
         return None
 
-    # 3. 시세를 다시 읽고 run의 지문과 같을 때만 마지막 종가를 쓴다
+    # 3. 엔진 v2 실행만 (D144). 시세(시가·종가)를 다시 읽고 run의 지문과 같을 때만 마지막 종가를 쓴다
+    if inputs.get("engine_version", 1) < 2:
+        return None
     codes = [s["code"] for s in inputs["symbols"]]
     period = inputs["period"]
     try:
-        prices = source.closes(inputs["market"], codes, period["start"], period["end"])
+        bars = source.bars(inputs["market"], codes, period["start"], period["end"])
     except PriceError:
         return None
-    if prices_hash(prices) != inputs["prices"]["hash"]:
+    if prices_hash(bars) != inputs["prices"]["hash"]:
         return None
     last_day = equity[-1][0]  # 엔진 "end"와 같은 날
     last_closes: dict[str, float] = {}
     for code in codes:
-        closes = dict(prices[code])
+        closes = {d: c for d, _, c in bars[code]}
         if last_day in closes:
             last_closes[code] = closes[last_day]
     names = {s["code"]: s["name"] for s in inputs["symbols"]}

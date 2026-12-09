@@ -3,15 +3,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { capitalOf, shortfall } from "./compare.ts";
 
-const now = { final_krw: 10_030_000, pnl_krw: 30_000 };
+const now = { final_krw: 10_083_427, pnl_krw: 83_427 }; // L1d 가짜 정답 (미국 숙련·공격)
 
 test("바꾸면이 낮으면 차이", () => {
-  assert.equal(shortfall(now, { final_krw: 9_730_000, pnl_krw: -270_000 }), 300_000);
+  assert.equal(shortfall(now, { final_krw: 9_842_297, pnl_krw: -157_703 }), 241_130);
 });
 
 test("같거나 높으면 차이 줄 없음", () => {
-  assert.equal(shortfall(now, { final_krw: 10_030_000, pnl_krw: 30_000 }), null);
-  assert.equal(shortfall(now, { final_krw: 10_230_000, pnl_krw: 230_000 }), null);
+  assert.equal(shortfall(now, { final_krw: 10_083_427, pnl_krw: 83_427 }), null);
+  assert.equal(shortfall(now, { final_krw: 10_283_427, pnl_krw: 283_427 }), null);
 });
 
 test("맡긴 돈", () => {

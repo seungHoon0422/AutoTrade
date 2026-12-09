@@ -30,13 +30,13 @@ def _start(client, profile=US_EXPERT):
 def test_run_creates_spec_proposal(client):
     assert client.get("/api/proposals/latest").json() == {"proposal": None}
     run = _start(client)
-    assert run["summary"]["final_krw"] == 10_030_000  # run 응답 그대로
+    assert run["summary"]["final_krw"] == 10_083_427  # run 응답 그대로 (L1d 가짜 정답)
     p = client.get("/api/proposals/latest").json()["proposal"]
     assert p["status"] == "pending" and p["decided"] is None and p["validation"] is None
     assert p["base_version"] == 1
     assert p["change"] == {"key": "stop_loss_pct", "from": 10, "to": 12}
     assert p["position_krw"] == 3_000_000
-    assert p["evidence"] == [{"run_id": run["id"], "t": 3, "date": "2025-01-06"}]
+    assert p["evidence"] == [{"run_id": run["id"], "t": 3, "date": "2025-01-07"}]  # 체결일
     assert run["trades"][3]["code"] == "NVDA" and run["trades"][3]["action"] == "stop"
     assert p["steps"] == [
         {"kind": "checked", "text": "2025년 모의매매의 손절 1건을 봤어요."},
@@ -92,8 +92,11 @@ def test_no_proposal_when_prices_differ(client, tmp_path):
     class Switch:
         name = "fake"
 
-        def closes(self, *args):
-            return source().closes(*args)
+        def bars(self, *args):
+            return source().bars(*args)
+
+        def fx(self, *args):
+            return prices.FakePrices().fx(*args)
 
     app.dependency_overrides[prices.price_source] = lambda: Switch()
     try:
@@ -101,6 +104,31 @@ def test_no_proposal_when_prices_differ(client, tmp_path):
     finally:
         app.dependency_overrides.clear()
     assert _count("runs") == 1 and _count("proposals") == 0
+
+
+def test_v1_run_makes_no_proposal_without_price_calls(client):
+    """엔진 v1 실행 행이면 시세를 읽지 않고 None (D144, arch 11절 #17)."""
+    run = _start(client)
+    conn = db.connect()
+    try:
+        with conn:
+            conn.execute("DELETE FROM proposals")
+            inputs = json.loads(conn.execute("SELECT inputs FROM runs WHERE id = ?", (run["id"],)).fetchone()[0])
+            inputs["engine_version"] = 1
+            conn.execute("UPDATE runs SET inputs = ? WHERE id = ?", (json.dumps(inputs), run["id"]))
+
+        class Counting:
+            name = "fake"
+            calls = 0
+
+            def __getattr__(self, attr):
+                Counting.calls += 1
+                raise AssertionError(attr)
+
+        assert proposals.after_run(conn, 1, run["id"], Counting()) is None
+        assert Counting.calls == 0
+    finally:
+        conn.close()
 
 
 def test_proposer_none_without_rebound():
@@ -231,7 +259,7 @@ def test_out_of_range_not_saved(client, monkeypatch):
 
     monkeypatch.setattr(proposer, "propose", wild)
     run = _start(client)
-    assert run["summary"]["final_krw"] == 10_030_000
+    assert run["summary"]["final_krw"] == 10_083_427
     assert _count("proposals") == 0
 
 

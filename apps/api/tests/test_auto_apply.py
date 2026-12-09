@@ -79,7 +79,7 @@ def test_put_no_agent_409(client):
 def test_off_stays_pending(client):
     client.post("/api/onboarding", json=KR_EXPERT)
     run = client.post("/api/runs").json()["run"]
-    assert run["summary"]["final_krw"] == 9_160_000
+    assert run["summary"]["final_krw"] == 9_145_329
     p = _latest(client)
     assert p["status"] == "pending" and p["validation"] is None
     assert _count("runs", "kind = 'validation'") == 0 and _count("harness_versions") == 1
@@ -105,14 +105,14 @@ def test_kr_auto_applied_then_held(client):
     v1_before = [dict(r) for r in _q("SELECT * FROM harness_versions")]
 
     run = client.post("/api/runs").json()["run"]
-    assert run["summary"] == {"final_krw": 9_160_000, "pnl_krw": -840_000, "pnl_pct": -8.4}
+    assert run["summary"] == {"final_krw": 9_145_329, "pnl_krw": -854_671, "pnl_pct": -8.55}
     p = _latest(client)
     assert p["status"] == "auto_applied"
     assert p["decided"]["by"] == "auto" and p["decided"]["applied_version"] == 2
     assert p["change"] == {"key": "stop_loss_pct", "from": 8, "to": 10}
     assert p["evidence"][0]["run_id"] == run["id"]
-    assert p["validation"]["current"]["final_krw"] == 9_160_000
-    assert p["validation"]["proposed"] == {"final_krw": 10_030_000, "pnl_krw": 30_000, "pnl_pct": 0.3}
+    assert p["validation"]["current"]["final_krw"] == 9_145_329
+    assert p["validation"]["proposed"] == {"final_krw": 10_013_749, "pnl_krw": 13_749, "pnl_pct": 0.14}
     agent = client.get("/api/agent").json()["agent"]
     assert agent["version"] == 2 and agent["key_values"]["stop_loss_pct"] == 10
 
@@ -124,23 +124,23 @@ def test_kr_auto_applied_then_held(client):
     ev = _q("SELECT * FROM proposal_events")
     assert len(ev) == 1 and ev[0]["status"] == "auto_applied" and ev[0]["actor"] == "auto"
     assert ev[0]["applied_version_id"] == v2["id"]
-    assert json.loads(ev[0]["detail"]) == {"rule": "final_gte_current", "current_final_krw": 9_160_000,
-                                           "proposed_final_krw": 10_030_000, "switch_log_id": switch_id}
+    assert json.loads(ev[0]["detail"]) == {"rule": "final_gte_current", "current_final_krw": 9_145_329,
+                                           "proposed_final_krw": 10_013_749, "switch_log_id": switch_id}
     assert _count("runs", "kind = 'validation'") == 1
 
     # 이어서 실행: v2로 1,003만 원 → 10% → 12% 제안, 검증 973만 원 → 보류
     run2 = client.post("/api/runs").json()["run"]
-    assert run2["harness_version"] == 2 and run2["summary"]["final_krw"] == 10_030_000
+    assert run2["harness_version"] == 2 and run2["summary"]["final_krw"] == 10_013_749
     p2 = _latest(client)
     assert p2["id"] != p["id"] and p2["status"] == "held" and p2["decided"]["by"] == "auto"
     assert p2["decided"]["applied_version"] is None
     assert p2["change"] == {"key": "stop_loss_pct", "from": 10, "to": 12}
-    assert p2["validation"]["proposed"]["final_krw"] == 9_730_000
+    assert p2["validation"]["proposed"]["final_krw"] == 9_714_289
     assert _count("harness_versions") == 2
     held = _q("SELECT * FROM proposal_events WHERE status = 'held'")
     assert len(held) == 1 and held[0]["actor"] == "auto" and held[0]["applied_version_id"] is None
-    assert json.loads(held[0]["detail"]) == {"rule": "final_gte_current", "current_final_krw": 10_030_000,
-                                             "proposed_final_krw": 9_730_000, "switch_log_id": switch_id}
+    assert json.loads(held[0]["detail"]) == {"rule": "final_gte_current", "current_final_krw": 10_013_749,
+                                             "proposed_final_krw": 9_714_289, "switch_log_id": switch_id}
 
     # 보류가 열려 있으면 새 제안 없음 (D61)
     client.post("/api/runs")
@@ -161,8 +161,8 @@ def test_us_held(client):
     client.post("/api/runs")
     p = _latest(client)
     assert p["status"] == "held"
-    assert p["validation"]["current"]["final_krw"] == 10_030_000
-    assert p["validation"]["proposed"]["final_krw"] == 9_730_000
+    assert p["validation"]["current"]["final_krw"] == 10_083_427
+    assert p["validation"]["proposed"]["final_krw"] == 9_842_297
     assert _count("harness_versions") == 1
     # 보류는 사용자가 거절할 수 있다
     assert client.post(f"/api/proposals/{p['id']}/reject").json()["proposal"]["status"] == "rejected"
@@ -221,7 +221,7 @@ def test_switched_off_during_validation(client, monkeypatch):
         m.setattr(runs, "execute_validation", then_off)
         client.post("/api/runs")
     p = _latest(client)
-    assert p["status"] == "pending" and p["validation"]["proposed"]["final_krw"] == 10_030_000
+    assert p["status"] == "pending" and p["validation"]["proposed"]["final_krw"] == 10_013_749
     assert _count("proposal_events") == 0 and _count("harness_versions") == 1
 
 

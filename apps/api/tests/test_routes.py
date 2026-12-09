@@ -162,10 +162,11 @@ def test_run_spec_numbers_and_repeat(client):
     res = client.post("/api/runs")
     assert res.status_code == 201
     run = res.json()["run"]
-    assert run["summary"] == {"final_krw": 10_030_000, "pnl_krw": 30_000, "pnl_pct": 0.3}
+    assert run["summary"] == {"final_krw": 10_083_427, "pnl_krw": 83_427, "pnl_pct": 0.83}  # L1d 가짜 정답
+    assert run["engine_version"] == 2
     assert run["symbols"] == [
         {"code": "AAPL", "name": "Apple", "stopped_on": None},
-        {"code": "NVDA", "name": "NVIDIA", "stopped_on": "2025-01-06"},
+        {"code": "NVDA", "name": "NVIDIA", "stopped_on": "2025-01-07"},  # 01-06 종가 판단 → 01-07 시가 매도
         {"code": "MSFT", "name": "Microsoft", "stopped_on": None},
     ]
     assert run["strategy"] == {"max_positions": 3, "position_size_pct": 30, "stop_loss_pct": 10,
@@ -261,7 +262,8 @@ def test_run_prices_unavailable_503(client, tmp_path):
         raise ConnectionError("offline")
 
     cache = tmp_path / "prices"
-    app.dependency_overrides[prices.price_source] = lambda: prices.FdrPrices(cache, fetch=offline)
+    app.dependency_overrides[prices.price_source] = lambda: prices.FdrPrices(
+        cache, fetch=offline, fetch_bars=offline, fetch_fx=offline)
     try:
         client.post("/api/onboarding", json=US_EXPERT)
         res = client.post("/api/runs")
@@ -311,21 +313,23 @@ def _trade_view(t):
 
 
 def test_run_trades_spec_numbers(client):
-    """가짜 시세 + 미국 숙련·공격: 6건, 순번 = 배열 인덱스, 저장값 그대로 (S4 스펙 ①)."""
+    """가짜 시세 + 미국 숙련·공격: 6건, 순번 = 배열 인덱스, 저장값 그대로 (S4 스펙 ①, 엔진 v2 숫자)."""
     client.post("/api/onboarding", json=US_EXPERT)
     run = client.post("/api/runs").json()["run"]
     trades = run["trades"]
     assert [_trade_view(t) for t in trades] == [
-        ("2025-01-02", "AAPL", "buy", 100.0, 3_000_000),
-        ("2025-01-02", "NVDA", "buy", 50.0, 3_000_000),
-        ("2025-01-02", "MSFT", "buy", 200.0, 3_000_000),
-        ("2025-01-06", "NVDA", "stop", 45.0, 2_700_000),
-        ("2025-01-08", "AAPL", "end", 120.0, 3_600_000),
-        ("2025-01-08", "MSFT", "end", 182.0, 2_730_000),
+        ("2025-01-03", "AAPL", "buy", 100.0, 2_944_410),
+        ("2025-01-03", "NVDA", "buy", 50.0, 2_944_410),
+        ("2025-01-03", "MSFT", "buy", 200.0, 2_804_200),
+        ("2025-01-07", "NVDA", "stop", 45.0, 2_623_074),
+        ("2025-01-08", "AAPL", "end", 120.0, 3_572_926),
+        ("2025-01-08", "MSFT", "end", 182.0, 2_580_447),
     ]
-    assert trades[0]["reason"] == {"entry": "first_day_equal", "position_size_pct": 30}
-    assert trades[3]["reason"] == {"entry_price": 50.0, "stop_loss_pct": 10, "threshold": 45.0}
-    assert trades[4]["reason"] == {}
+    assert trades[0]["reason"] == {"entry": "first_day_equal", "position_size_pct": 30, "budget_krw": 3_000_000}
+    assert trades[3]["reason"] == {"entry_price": 50.0, "stop_loss_pct": 10, "threshold": 45.0,
+                                   "signal_close": 45.0}
+    assert trades[3]["signal_date"] == "2025-01-06" and trades[3]["fx_rate"] == 1390.0
+    assert trades[4]["reason"] == {} and trades[4]["virtual"] is True
 
     conn = db.connect()
     try:

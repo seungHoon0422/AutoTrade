@@ -61,18 +61,18 @@ def test_us_manual_approved(client):
     stored = json.loads(_q("SELECT body FROM proposals WHERE id = ?", (p["id"],))[0][0])
     assert p["steps"] == stored["steps"] and p["problem"] == stored["problem"]  # 저장 글자 그대로
     assert [s["kind"] for s in p["steps"]] == ["checked", "found", "so"]
-    assert p["evidence"] == [{"run_id": run1["id"], "t": p["evidence"][0]["t"], "date": "2025-01-06"}]
+    assert p["evidence"] == [{"run_id": run1["id"], "t": p["evidence"][0]["t"], "date": "2025-01-07"}]
     assert run1["trades"][p["evidence"][0]["t"]]["action"] == "stop"
-    assert p["validation"]["current"] == {"final_krw": 10_030_000, "pnl_krw": 30_000, "pnl_pct": 0.3}
-    assert p["validation"]["proposed"] == {"final_krw": 9_730_000, "pnl_krw": -270_000, "pnl_pct": -2.7}
+    assert p["validation"]["current"] == {"final_krw": 10_083_427, "pnl_krw": 83_427, "pnl_pct": 0.83}
+    assert p["validation"]["proposed"] == {"final_krw": 9_842_297, "pnl_krw": -157_703, "pnl_pct": -1.58}
     # 바꾼 뒤 결과 = v2로 돌린 모의매매 (검증 실행 아님)
-    assert v2["after"] == {"run_id": run2["id"], "final_krw": 9_730_000, "pnl_krw": -270_000,
-                           "pnl_pct": -2.7, "period_start": "2025-01-02"}
+    assert v2["after"] == {"run_id": run2["id"], "final_krw": 9_842_297, "pnl_krw": -157_703,
+                           "pnl_pct": -1.58, "period_start": "2025-01-02"}
     assert v2["after"]["run_id"] != p["validation"]["run_id"]
 
     assert v1["source"] == "onboarding" and v1["by"] is None and v1["changes"] == [] and v1["proposal"] is None
     assert v1["key_values"]["stop_loss_pct"] == 10
-    assert v1["after"]["run_id"] == run1["id"] and v1["after"]["final_krw"] == 10_030_000
+    assert v1["after"]["run_id"] == run1["id"] and v1["after"]["final_krw"] == 10_083_427
 
 
 def test_after_excludes_validation(client):
@@ -84,7 +84,7 @@ def test_after_excludes_validation(client):
     v_run = _q("SELECT id, harness_version_id FROM runs WHERE kind = 'validation'")[0]
     assert v_run["harness_version_id"] == _q("SELECT id FROM harness_versions")[0][0]
     [v1] = _history(client)
-    assert v1["after"]["run_id"] == run1["id"] and v1["after"]["final_krw"] == 10_030_000
+    assert v1["after"]["run_id"] == run1["id"] and v1["after"]["final_krw"] == 10_083_427
     # 승인 직후, 새 규칙으로 아직 안 돌림 → after null
     client.post(f"/api/proposals/{p['id']}/approve")
     v2, v1 = _history(client)
@@ -117,15 +117,15 @@ def test_kr_auto_applied_held_not_in_history(client):
     v2, v1 = _history(client)
     assert v2["by"] == "auto" and v2["source"] == "proposal" and v2["after"] is None
     assert v2["changes"] == [{"key": "stop_loss_pct", "from": 8, "to": 10}]
-    assert v2["proposal"]["validation"]["current"]["final_krw"] == 9_160_000
-    assert v2["proposal"]["validation"]["proposed"]["final_krw"] == 10_030_000
-    assert v1["after"]["run_id"] == run1["id"] and v1["after"]["final_krw"] == 9_160_000
+    assert v2["proposal"]["validation"]["current"]["final_krw"] == 9_145_329
+    assert v2["proposal"]["validation"]["proposed"]["final_krw"] == 10_013_749
+    assert v1["after"]["run_id"] == run1["id"] and v1["after"]["final_krw"] == 9_145_329
 
     run2 = client.post("/api/runs").json()["run"]  # v2로 1,003만 원 → 10 → 12 보류
     assert client.get("/api/proposals/latest").json()["proposal"]["status"] == "held"
     items = _history(client)
     assert [i["version"] for i in items] == [2, 1]  # 보류 제안은 줄이 없다
-    assert items[0]["after"]["run_id"] == run2["id"] and items[0]["after"]["final_krw"] == 10_030_000
+    assert items[0]["after"]["run_id"] == run2["id"] and items[0]["after"]["final_krw"] == 10_013_749
 
 
 def test_held_then_user_approved_is_user(client):
@@ -136,7 +136,7 @@ def test_held_then_user_approved_is_user(client):
     assert p["status"] == "held"
     client.post(f"/api/proposals/{p['id']}/approve")
     v2, _ = _history(client)
-    assert v2["by"] == "user" and v2["proposal"]["validation"]["proposed"]["final_krw"] == 9_730_000
+    assert v2["by"] == "user" and v2["proposal"]["validation"]["proposed"]["final_krw"] == 9_842_297
 
 
 def test_others_not_visible(client):

@@ -55,7 +55,7 @@ def test_after_run_same_as_each_api(client):
     assert "equity" not in body["run"]  # Run 모양은 그대로, equity는 형제 키
     stored = json.loads(_q("SELECT equity FROM runs WHERE id = ?", (run["id"],))[0][0])
     assert body["equity"] == stored and body["equity"][-1][0] == run["evaluated_on"]
-    assert body["run"]["summary"] == {"final_krw": 10_030_000, "pnl_krw": 30_000, "pnl_pct": 0.3}
+    assert body["run"]["summary"] == {"final_krw": 10_083_427, "pnl_krw": 83_427, "pnl_pct": 0.83}
     # 열린 제안 (손절 10% → 12%)
     assert body["proposal"] == client.get("/api/proposals/latest").json()["proposal"]
     assert body["proposal"]["status"] == "pending"
@@ -81,7 +81,7 @@ def test_approved_then_rollback(client):
 
     run2 = client.post("/api/runs").json()["run"]
     body = _home(client)
-    assert body["run"]["id"] == run2["id"] and body["run"]["summary"]["final_krw"] == 9_730_000
+    assert body["run"]["id"] == run2["id"] and body["run"]["summary"]["final_krw"] == 9_842_297
     assert body["proposal"]["status"] == "pending" and body["proposal"]["change"]["to"] == 14
 
     assert client.post("/api/agent/rollback", json={"to_version": 1}).status_code == 201
@@ -98,7 +98,7 @@ def test_kr_auto_applied(client):
     client.post("/api/runs")
     body = _home(client)
     assert body["settings"] == {"auto_apply": True}
-    assert body["run"]["summary"] == {"final_krw": 9_160_000, "pnl_krw": -840_000, "pnl_pct": -8.4}
+    assert body["run"]["summary"] == {"final_krw": 9_145_329, "pnl_krw": -854_671, "pnl_pct": -8.55}
     assert body["proposal"]["status"] == "auto_applied"
     assert body["last_change"]["by"] == "auto"
     assert body["last_change"]["changes"] == [{"key": "stop_loss_pct", "from": 8, "to": 10}]

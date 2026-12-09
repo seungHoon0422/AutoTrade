@@ -4,7 +4,7 @@ import type { Run } from "../api";
 import Button from "../components/Button";
 import { formatDate } from "../format";
 import { PROPOSALS_PATH } from "../proposals/proposalText";
-import { TEXT } from "./simText";
+import { buyRuleOf, TEXT } from "./simText";
 
 /** 종목과 규칙 펼치기 + 제안 링크(S5a 기다림, S5c 자동으로 바뀜. 있을 때만).
  * 숙련은 펼친 채, 입문·중급은 접힌 채 시작. 상태 저장 없음 (S3a.design 2-3) */
@@ -21,8 +21,6 @@ export default function SimDetails({
   const [open, setOpen] = useState(initiallyOpen);
   const panelId = useId();
   const { period, strategy, symbols } = run;
-  const startDay = formatDate(period.start);
-  const allIn = strategy.position_size_pct * strategy.max_positions >= 100;
 
   return (
     <div className="sim-details">
@@ -52,11 +50,7 @@ export default function SimDetails({
             ))}
           </tbody>
         </table>
-        <p className="sim-rule">
-          {allIn
-            ? TEXT.ruleBuyAll(startDay, strategy.position_size_pct)
-            : TEXT.ruleBuy(startDay, strategy.position_size_pct)}
-        </p>
+        <p className="sim-rule">{buyRuleOf(run, (day) => formatDate(day))}</p>
         <p className="sim-rule sim-rule--next">{TEXT.ruleStop(strategy.stop_loss_pct)}</p>
         <p className="sim-note sim-locked">{TEXT.locked}</p>
       </div>
