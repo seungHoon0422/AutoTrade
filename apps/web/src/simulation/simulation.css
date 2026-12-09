@@ -209,6 +209,12 @@
   white-space: normal;
 }
 
+/* 해 칸과 비용 칸은 한 줄 (375에서 "2025"가 "202 / 5"로 갈리지 않게, L1f) */
+.sim-years-table tbody th,
+.sim-years-table tbody td:last-child {
+  white-space: nowrap;
+}
+
 .sim-years-table td.sim-up {
   color: var(--up);
 }
