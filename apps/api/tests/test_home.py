@@ -55,7 +55,8 @@ def test_after_run_same_as_each_api(client):
     assert "equity" not in body["run"]  # Run 모양은 그대로, equity는 형제 키
     stored = json.loads(_q("SELECT equity FROM runs WHERE id = ?", (run["id"],))[0][0])
     assert body["equity"] == stored and body["equity"][-1][0] == run["evaluated_on"]
-    assert body["run"]["summary"] == {"final_krw": 10_083_427, "pnl_krw": 83_427, "pnl_pct": 0.83}
+    assert body["run"]["summary"] == {"final_krw": 10_083_427, "pnl_krw": 83_427, "pnl_pct": 0.83, "gross_final_krw": 10_109_900,
+        "costs_krw": {"commission": 17_472, "fx": 8_737, "sec_fee": 246, "taf": 18, "total": 26_473}}
     # 열린 제안 (손절 10% → 12%)
     assert body["proposal"] == client.get("/api/proposals/latest").json()["proposal"]
     assert body["proposal"]["status"] == "pending"
@@ -98,7 +99,8 @@ def test_kr_auto_applied(client):
     client.post("/api/runs")
     body = _home(client)
     assert body["settings"] == {"auto_apply": True}
-    assert body["run"]["summary"] == {"final_krw": 9_145_329, "pnl_krw": -854_671, "pnl_pct": -8.55}
+    assert body["run"]["summary"] == {"final_krw": 9_145_329, "pnl_krw": -854_671, "pnl_pct": -8.55, "gross_final_krw": 9_160_144,
+        "costs_krw": {"commission": 2_575, "tax": 12_240, "total": 14_815}}
     assert body["proposal"]["status"] == "auto_applied"
     assert body["last_change"]["by"] == "auto"
     assert body["last_change"]["changes"] == [{"key": "stop_loss_pct", "from": 8, "to": 10}]

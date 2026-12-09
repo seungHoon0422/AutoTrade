@@ -159,6 +159,16 @@ def test_cost_value_change_changes_key_but_src_memo_does_not(files):
     assert cond()["conditions_key"] != before
 
 
+def test_excluded_is_recorded_but_not_in_key(files):
+    """L1e1: excluded는 기록·표시용. 목록이 바뀌어도 conditions_key는 그대로 (KEY_FIELDS 밖)."""
+    c = cond()
+    assert c["costs_excluded"] == ["slippage", "capital_gains_tax", "dividends"]
+    files("costs.yaml", lambda d: d["excluded"].pop())
+    after = cond()
+    assert after["costs_excluded"] == ["slippage", "capital_gains_tax"]
+    assert after["conditions_key"] == c["conditions_key"]
+
+
 def test_cost_row_outside_window_does_not_change_key(files):
     before = cond()["conditions_key"]  # us 2025
     files("costs.yaml", lambda d: d["us"]["taf_per_share_usd"][-1].update(rate=0.0002))  # 2027 행
@@ -187,6 +197,9 @@ BAD = [
     ("costs.yaml", lambda d: d["kr"]["commission_bps"][0].pop("src"), "src"),
     ("costs.yaml", lambda d: d["kr"]["commission_bps"][0].update({"from": "2021-02-01"}), "적용할 행"),  # 2021 구간 시작 못 덮음
     ("costs.yaml", lambda d: d["fx"].pop("source"), "source"),
+    ("costs.yaml", lambda d: d.pop("excluded"), "excluded"),  # L1e1: 화면 "넣지 않은 것" 기록
+    ("costs.yaml", lambda d: d.update(excluded="slippage"), "excluded"),
+    ("costs.yaml", lambda d: d["excluded"].append("slippage"), "excluded"),
 ]
 
 

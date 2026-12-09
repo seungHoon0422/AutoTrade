@@ -28,6 +28,8 @@ export default function DecisionsPage() {
   const [showLoading, setShowLoading] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [run, setRun] = useState<Run | null>(null);
+  /** 숙련이면 v2 목록 줄 끝에 비용 칸 (L1e2). 모의매매 펼침과 같은 기준 */
+  const [expert, setExpert] = useState(false);
   const loadedId = useRef<number | null>(null);
   const seq = useRef(0); // 늦게 온 앞 요청이 뒤 요청 결과를 덮지 않게
   const alive = useRef(true);
@@ -43,6 +45,7 @@ export default function DecisionsPage() {
       ]);
       if (!alive.current || mine !== seq.current) return;
       setRun(found);
+      setExpert(agent?.profile.experience === "expert");
       loadedId.current = found?.id ?? null;
       setPhase(!agent ? "empty" : found ? "ready" : runKey === null ? "noRun" : "notFound");
     } catch {
@@ -125,7 +128,7 @@ export default function DecisionsPage() {
         </p>
         <div className="dec-body">
           {run.trades.length > 0 ? (
-            <DecisionList key={run.id} run={run} openIndex={openIndex} onToggle={toggle} />
+            <DecisionList key={run.id} run={run} openIndex={openIndex} onToggle={toggle} expert={expert} />
           ) : (
             <p className="agent-muted">{TEXT.noTrades}</p>
           )}

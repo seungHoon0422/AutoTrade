@@ -36,7 +36,8 @@ def _with_source(client, source, profile):
 def test_fake_answers_us(client):
     client.post("/api/onboarding", json=US_EXPERT)
     run = client.post("/api/runs").json()["run"]
-    assert run["summary"] == {"final_krw": 10_083_427, "pnl_krw": 83_427, "pnl_pct": 0.83}
+    assert run["summary"] == {"final_krw": 10_083_427, "pnl_krw": 83_427, "pnl_pct": 0.83, "gross_final_krw": 10_109_900,
+        "costs_krw": {"commission": 17_472, "fx": 8_737, "sec_fee": 246, "taf": 18, "total": 26_473}}
     equity = json.loads(_q("SELECT equity FROM runs WHERE id = ?", (run["id"],))[0][0])
     assert [v for _, v in equity] == [10_000_000, 9_849_288, 9_333_087, 9_703_609, 10_083_427]
     summary = json.loads(_q("SELECT summary FROM runs WHERE id = ?", (run["id"],))[0][0])
@@ -53,7 +54,8 @@ def test_fake_answers_us(client):
 def test_fake_answers_kr(client):
     client.post("/api/onboarding", json=KR_EXPERT)
     run = client.post("/api/runs").json()["run"]
-    assert run["summary"] == {"final_krw": 9_145_329, "pnl_krw": -854_671, "pnl_pct": -8.55}
+    assert run["summary"] == {"final_krw": 9_145_329, "pnl_krw": -854_671, "pnl_pct": -8.55, "gross_final_krw": 9_160_144,
+        "costs_krw": {"commission": 2_575, "tax": 12_240, "total": 14_815}}
     summary = json.loads(_q("SELECT summary FROM runs WHERE id = ?", (run["id"],))[0][0])
     assert summary["costs_krw"] == {"commission": 2_575, "tax": 12_240, "total": 14_815}
     p = client.get("/api/proposals/latest").json()["proposal"]
@@ -77,7 +79,8 @@ def test_inputs_v2_keys_us(client):
     assert inputs["window"] == c["window"] and inputs["period"] == {"start": c["window"]["start"],
                                                                    "end": c["window"]["end"]}
     assert (inputs["fill"], inputs["quantity"]) == ("next_open", "whole_shares")
-    assert inputs["costs"] == {"table": c["costs_table"], "hash": c["costs_hash"]}
+    assert inputs["costs"] == {"table": c["costs_table"], "hash": c["costs_hash"],
+                               "excluded": ["slippage", "capital_gains_tax", "dividends"]}  # L1e1 새 실행부터
     assert inputs["prices"]["source"] == "fake" and inputs["prices"]["fields"] == ["open", "close"]
     fx = inputs["fx"]
     assert fx["source"] == "fake" and fx["series"] == c["fx_source"] and fx["rule"] == "last_before_day"

@@ -162,7 +162,8 @@ def test_run_spec_numbers_and_repeat(client):
     res = client.post("/api/runs")
     assert res.status_code == 201
     run = res.json()["run"]
-    assert run["summary"] == {"final_krw": 10_083_427, "pnl_krw": 83_427, "pnl_pct": 0.83}  # L1d 가짜 정답
+    assert run["summary"] == {"final_krw": 10_083_427, "pnl_krw": 83_427, "pnl_pct": 0.83, "gross_final_krw": 10_109_900,
+        "costs_krw": {"commission": 17_472, "fx": 8_737, "sec_fee": 246, "taf": 18, "total": 26_473}}  # L1d 가짜 정답
     assert run["engine_version"] == 2
     assert run["symbols"] == [
         {"code": "AAPL", "name": "Apple", "stopped_on": None},

@@ -283,7 +283,7 @@ def test_v2_run_matches_validation(client):
     client.post(f"/api/proposals/{p['id']}/approve")
     run = client.post("/api/runs").json()["run"]
     assert run["harness_version"] == 2
-    assert run["summary"] == p["validation"]["proposed"]
+    assert {k: run["summary"][k] for k in p["validation"]["proposed"]} == p["validation"]["proposed"]
     nxt = client.get("/api/proposals/latest").json()["proposal"]
     assert nxt["id"] != p["id"] and nxt["change"] == {"key": "stop_loss_pct", "from": 12, "to": 14}
     assert nxt["base_version"] == 2 and nxt["validation"] is None

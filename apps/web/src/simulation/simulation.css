@@ -114,3 +114,44 @@
 .sim-rerun-slot .agent-muted {
   margin: 0;
 }
+
+/* ── L1e1 비용 표·조건 표 (엔진 v2만) ───────────────────────── */
+
+/* 비용 표 다음 블록(종목 기준 줄)·조건 표: 위 24 */
+.sim-details-panel .sim-gap,
+.sim-cond-table {
+  margin-top: var(--sp-6);
+}
+
+/* 손익 칸: 원과 %는 각각 nowrap, 좁으면 %만 다음 줄로 */
+.sim-cost-table tbody td {
+  white-space: normal;
+}
+
+.sim-cost-table td.sim-up {
+  color: var(--up);
+}
+
+.sim-cost-table td.sim-down {
+  color: var(--down);
+}
+
+/* 항목 줄: 거래 비용 줄 바로 아래 묶음. 선 없음, 높이 28, 들여쓰기 16, 13 ink-500 */
+.sim-cost-table tbody tr.sim-cost-item > * {
+  height: var(--cost-item-h);
+  padding-top: 0;
+  padding-bottom: 0;
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--ink-500);
+  border-top: 0;
+}
+
+.sim-cost-table tbody tr.sim-cost-item > th {
+  padding-left: var(--sp-4);
+}
+
+/* 조건 표 아래 안내: 첫 줄 위 8, 그다음 위 4 */
+.sim-cond-notes .sim-note + .sim-note {
+  margin-top: var(--sp-1);
+}

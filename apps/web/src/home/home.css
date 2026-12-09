@@ -84,6 +84,11 @@
   margin-top: var(--sp-4);
 }
 
+/* 비용 합계 줄 (v2): 손익 아래 4 */
+.sim-note.home-cost {
+  margin-top: var(--sp-1);
+}
+
 .home-chart .line-chart {
   height: var(--home-chart-h);
 }

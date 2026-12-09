@@ -56,6 +56,28 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* L1e2 숙련(v2): 줄 끝 비용 칸 하나 더 */
+.dec-row--cost {
+  grid-template-columns: var(--dec-date-w) minmax(0, 1fr) var(--dec-action-w) minmax(9em, auto) minmax(
+      var(--dec-cost-w),
+      auto
+    );
+}
+
+/* 못 산 줄: 금액 자리에 이유 */
+.dec-reason {
+  color: var(--ink-500);
+}
+
+.dec-cost {
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--ink-500);
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 /* 펼침: 종목 칸에 맞춰 들여쓰기, 끝 아래 16 */
 .dec-panel {
   padding: 0 0 var(--sp-4) calc(var(--dec-date-w) + var(--sp-4));
@@ -99,6 +121,17 @@
   text-align: right;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+/* 비용 항목: 비용 줄 아래 들여쓰기 16, 13 ink-500 */
+.dec-pair--sub dt {
+  padding-left: var(--sp-4);
+}
+
+.dec-pair--sub dd {
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--ink-500);
 }
 
 /* 손익 색은 이 값에만 (simulation.css보다 구체적이어야 ink-900을 이긴다) */
@@ -147,6 +180,19 @@
 
   .dec-action {
     grid-area: action;
+  }
+
+  /* 숙련 비용 칸: 둘째 줄 끝 */
+  .dec-row--cost {
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "name name name amount"
+      "date action . cost";
+  }
+
+  .dec-cost {
+    grid-area: cost;
+    margin-left: var(--sp-4);
   }
 
   .dec-panel {

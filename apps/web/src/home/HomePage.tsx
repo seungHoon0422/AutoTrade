@@ -7,7 +7,7 @@ import Page from "../components/Page";
 import { TEXT as DEC_TEXT } from "../decisions/decisionText";
 import { formatAbsPct, formatDate, formatSignedPct, formatSignedWon, formatWon } from "../format";
 import { KEY_VALUES, MARKET_LABEL, RISK_LABEL } from "../onboarding/onboardingText";
-import { RUN_NOW_PATH, TEXT as SIM_TEXT } from "../simulation/simText";
+import { costLineOf, RUN_NOW_PATH, TEXT as SIM_TEXT } from "../simulation/simText";
 import StockSearch from "../stocks/StockSearch";
 import { changeLine, proposalLine, TEXT } from "./homeText";
 import MarketLine, { useMarketLine } from "./MarketLine";
@@ -159,6 +159,7 @@ function SimulationBlock({ home, agent }: { home: Home; agent: Agent }) {
         <>
           <p className="agent-big home-big">{formatWon(run.summary.final_krw)}</p>
           <PnlLine run={run} />
+          <CostLine run={run} />
           {equity && equity.length >= 2 && (
             <div className="home-chart">
               <LineChart
@@ -177,6 +178,12 @@ function SimulationBlock({ home, agent }: { home: Home; agent: Agent }) {
       )}
     </Block>
   );
+}
+
+/** 비용 합계 한 줄 (v2만, 모의매매 결과 블록과 같은 글자). v1 카드엔 없다 (L1e.design 3절) */
+function CostLine({ run }: { run: Run }) {
+  const line = costLineOf(run);
+  return line ? <p className="sim-note home-cost">{line}</p> : null;
 }
 
 /** 손익 한 줄: S3a SimResult와 같은 모양·화면 읽기 문장. 상승·하락색은 이 줄에만 */
@@ -201,12 +208,12 @@ function PnlLine({ run }: { run: Run }) {
   );
 }
 
-/** 최근 판단 3건: "들고 있었어요"(end) 뺀 최신순. 줄 → 그 건이 펼쳐진 판단 기록 (D39) */
+/** 최근 판단 3건: "들고 있었어요·못 팔았어요"(end)와 "못 샀어요"(skip) 뺀 최신순. 줄 → 그 건이 펼쳐진 판단 기록 (D39) */
 function DecisionsBlock({ run }: { run: Run }) {
   const names = new Map(run.symbols.map((s) => [s.code, s.name || s.code]));
   const recent = run.trades
     .map((trade, t) => ({ trade, t }))
-    .filter(({ trade }) => trade.action !== "end")
+    .filter(({ trade }) => trade.action !== "end" && trade.action !== "skip")
     .reverse()
     .slice(0, DECISIONS_SHOWN);
   if (recent.length === 0) return null;

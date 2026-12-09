@@ -105,7 +105,8 @@ def test_kr_auto_applied_then_held(client):
     v1_before = [dict(r) for r in _q("SELECT * FROM harness_versions")]
 
     run = client.post("/api/runs").json()["run"]
-    assert run["summary"] == {"final_krw": 9_145_329, "pnl_krw": -854_671, "pnl_pct": -8.55}
+    assert run["summary"] == {"final_krw": 9_145_329, "pnl_krw": -854_671, "pnl_pct": -8.55, "gross_final_krw": 9_160_144,
+        "costs_krw": {"commission": 2_575, "tax": 12_240, "total": 14_815}}
     p = _latest(client)
     assert p["status"] == "auto_applied"
     assert p["decided"]["by"] == "auto" and p["decided"]["applied_version"] == 2

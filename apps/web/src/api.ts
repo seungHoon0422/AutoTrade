@@ -55,8 +55,8 @@ export interface Trade {
   /** buy: 산 것 / stop: 손절 / end: 기간 끝 평가(매도 아님) / skip(v2): 못 산 것. 그 밖의 값이 올 수도 있다 */
   action: string;
   /** v1: 그날 종가. v2: 체결가 = 시가 (end는 마지막 종가, skip은 시가 또는 null). 시장 통화 (미국은 달러) */
-  price: number;
-  /** v1: 원화 기준 소수 수량. v2: 정수 주. 화면에 쓰지 않는다 */
+  price: number | null;
+  /** v1: 원화 기준 소수 수량(화면에 쓰지 않는다). v2: 정수 주 (판단 기록 펼침 "주 수", L1e2) */
   shares: number;
   /** buy: 낸 돈 / stop: 받은 돈 / end: 마지막 날 값 (원). v2는 비용 반영(buy 더함, stop·end 뺌), skip 0 */
   amount_krw: number;
@@ -106,7 +106,19 @@ export interface Run {
   };
   /** 시가총액 순 */
   symbols: { code: string; name: string; stopped_on: string | null }[];
-  summary: { final_krw: number; pnl_krw: number; pnl_pct: number };
+  /** final·pnl = 비용 뺀 값. v2(L1e1)만 gross_final_krw(비용 전)·costs_krw(항목별 원 정수 + total, end 가상 비용 포함).
+   *  화면은 비용을 다시 계산하지 않는다 */
+  summary: {
+    final_krw: number;
+    pnl_krw: number;
+    pnl_pct: number;
+    gross_final_krw?: number;
+    costs_krw?: Record<string, number>;
+  };
+  /** v2 미국만: 그 실행이 쓴 시작·끝 환율 [날짜, 원/달러]. source·series는 문장 고르기용(화면에 안 보임). 국내·v1 = null */
+  fx?: { source: string; series: string; first: [string, number]; last: [string, number] } | null;
+  /** 계산에 넣지 않은 것 (guardrails costs.yaml excluded 키). L1e1 전 실행·v1 = null */
+  costs_excluded?: string[] | null;
   price_source: "fdr" | "fake";
   /** 날짜순 (D39) */
   trades: Trade[];

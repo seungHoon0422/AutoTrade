@@ -114,7 +114,8 @@ def _compute(strategy: backtest.Strategy, c: dict[str, Any], source: PriceSource
         "quantity": c["quantity"],
         "prices": {"source": source.name, "fields": ["open", "close"], "hash": prices_hash(bars)},
         "fx": fx_inputs,
-        "costs": {"table": c["costs_table"], "hash": c["costs_hash"]},
+        # excluded = 계산에 넣지 않은 것 (L1e1부터 기록. 그 전 v2 실행엔 없음, 고치지 않는다)
+        "costs": {"table": c["costs_table"], "hash": c["costs_hash"], "excluded": c["costs_excluded"]},
         "conditions_key": c["conditions_key"],
     }
     return inputs, out, summ
@@ -210,6 +211,13 @@ def _get(conn: sqlite3.Connection, where: str, params: tuple) -> dict[str, Any] 
     return None if row is None else to_run(row)
 
 
+def _fx_of(fx: dict[str, Any] | None) -> dict[str, Any] | None:
+    """inputs.fx → 화면에 필요한 것만: 출처·시리즈(문장 고르기용)와 시작·끝 환율 [날짜, 값]."""
+    if not fx:
+        return None
+    return {k: fx[k] for k in ("source", "series", "first", "last")}
+
+
 def to_run(row: sqlite3.Row) -> dict[str, Any]:
     """API 응답 Run. trades는 저장값 그대로, 순번 = 배열 인덱스 (D39). equity·시세 지문은 넣지 않는다."""
     inputs = json.loads(row["inputs"])
@@ -231,7 +239,12 @@ def to_run(row: sqlite3.Row) -> dict[str, Any]:
             {"code": sym["code"], "name": sym["name"], "stopped_on": stopped.get(sym["code"])}
             for sym in inputs["symbols"]
         ],
-        "summary": {k: summary[k] for k in ("final_krw", "pnl_krw", "pnl_pct")},
+        # v2(평가기 2): 비용 전 금액·비용 항목도 저장값 그대로. 화면은 다시 계산하지 않는다 (L1e1)
+        "summary": {k: summary[k] for k in ("final_krw", "pnl_krw", "pnl_pct", "gross_final_krw", "costs_krw")
+                    if k in summary},
+        # 계산 조건 (v2만, 그 실행 당시 값). 국내·v1 = None. 시세 지문은 넣지 않는다
+        "fx": _fx_of(inputs.get("fx")),
+        "costs_excluded": (inputs.get("costs") or {}).get("excluded"),
         "price_source": inputs["prices"]["source"],
         "trades": trades,
     }

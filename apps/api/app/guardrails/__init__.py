@@ -184,7 +184,8 @@ def universe(market: str, window: str | None = None) -> dict[str, Any]:
 # ── 비용 표 (costs.yaml) ─────────────────────────────────────────
 
 def _costs() -> dict[str, Any]:
-    """{"tables": {(group, name): [행...]}, "fx_source": str}. 행 = {"from", 숫자 칸...} (src 메모는 뺌)."""
+    """{"tables": {(group, name): [행...]}, "fx_source": str, "excluded": [str, ...]}.
+    행 = {"from", 숫자 칸...} (src 메모는 뺌). excluded = 계산에 넣지 않는 것 (화면 표시용 기록, L1e1)."""
     data = _load(COSTS_PATH)
     tables: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for (group, name), fields in COST_FIELDS.items():
@@ -206,7 +207,11 @@ def _costs() -> dict[str, Any]:
     fx_source = _get(data["fx"], "source", "costs.yaml fx")
     if not isinstance(fx_source, str) or not fx_source:
         raise GuardrailsError(f"costs.yaml fx.source: 문자열이 아닙니다 {fx_source!r}")
-    return {"tables": tables, "fx_source": fx_source}
+    excluded = _get(data, "excluded", "costs.yaml")
+    if not isinstance(excluded, list) or not all(isinstance(x, str) and x for x in excluded) \
+            or len(set(excluded)) != len(excluded):
+        raise GuardrailsError(f"costs.yaml excluded: 중복 없는 문자열 목록이 아닙니다 {excluded!r}")
+    return {"tables": tables, "fx_source": fx_source, "excluded": list(excluded)}
 
 
 def _table_name(key: tuple[str, str]) -> str:
@@ -251,13 +256,16 @@ def cost_table(market: str, start: str, end: str) -> dict[str, list[dict[str, An
 # ── 조건 묶음과 키 ───────────────────────────────────────────────
 
 def conditions(market: str, window: str | None = None, *, engine_version: int, price_source: str) -> dict[str, Any]:
-    """시세 없이 정해지는 계산 조건 묶음 + "costs_table" 사본 + "conditions_key".
+    """시세 없이 정해지는 계산 조건 묶음 + "costs_table" 사본 + "costs_excluded" + "conditions_key".
+
+    costs_excluded(계산에 넣지 않는 것)는 기록·표시용이라 conditions_key에 넣지 않는다 (KEY_FIELDS 그대로, L1e1).
 
     엔진 버전·시세 출처는 부르는 쪽(runs)이 넘긴다 — 이 패키지는 backtest·prices를 import하지 않는다.
     """
     win = _window(window)
     rules = _rules()
     table = cost_table(market, win["start"], win["end"])
+    costs = _costs()
     cond: dict[str, Any] = {
         "engine_version": engine_version,
         "market": market,
@@ -265,11 +273,12 @@ def conditions(market: str, window: str | None = None, *, engine_version: int, p
         "capital_krw": rules["capital_krw"],
         "universe_as_of": universe(market, win["id"])["as_of"],
         "price_source": price_source,
-        "fx_source": _costs()["fx_source"] if market == "us" else None,  # 국내는 환율 없음 (null, 0 아님)
+        "fx_source": costs["fx_source"] if market == "us" else None,  # 국내는 환율 없음 (null, 0 아님)
         "fill": rules["fill"],
         "quantity": rules["quantity"],
         "costs_hash": fingerprint(table),
         "costs_table": table,
+        "costs_excluded": costs["excluded"],
     }
     cond["conditions_key"] = conditions_key(cond)
     return cond
