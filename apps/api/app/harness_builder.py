@@ -23,6 +23,17 @@ SIZE_ADJ_BY_EXPERIENCE = {"beginner": -5, "intermediate": 0, "expert": 5}  # pos
 STOP_ADJ_BY_MARKET = {"kr": 0, "us": 2}  # stop_loss_pct += (%p)
 CURRENCY_BY_MARKET = {"kr": "KRW", "us": "USD"}  # → strategy.yaml universe
 REPORT_DETAIL_BY_EXPERIENCE = {"beginner": "detailed", "intermediate": "normal", "expert": "brief"}  # → workflow.yaml
+# entry 규칙별 숫자 기본값 (D162·D166). 키 = backtest.ENTRY_PARAMS. 온보딩은 아직 A(first_day_equal) — 사는 방식 고르기(L2d)에서 씀
+RULE_DEFAULTS: dict[str, dict[str, int]] = {
+    "breakout": {
+        "lookback_days": 20,  # 돌파선 = 전날까지 20일 종가 최고
+        "volume_pct": 200,  # 오늘 거래량 ≥ 20일 평균 × 200%
+        "close_above_pct": 3,  # 종가 ≥ 돌파선 × 103%
+        "high_near_pct": 25,  # 종가 ≥ 52주 최고 × 75%
+        "low_above_pct": 30,  # 종가 ≥ 52주 최저 × 130% (사용자 확인 D166)
+        "exit_ma_days": 50,  # 종가 < 50일선이면 판다
+    },
+}
 
 KEY_VALUE_KEYS = ("max_positions", "position_size_pct", "stop_loss_pct")
 

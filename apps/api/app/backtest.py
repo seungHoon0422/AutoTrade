@@ -19,7 +19,14 @@ QUANTITY = "whole_shares"
 KR_TAX_COLUMN = "KOSPI"  # universe.yaml rules.kr = KOSPI 보통주. KOSDAQ 후보가 생기면 종목별로
 FX_MAX_AGE_DAYS = 7  # 고른 환율 봉이 거래일보다 이보다 오래되면 거부 (D140)
 
-ENTRIES = {"first_day_equal"}
+ENTRIES = {"first_day_equal", "breakout"}  # 규칙 종류 목록 (D162). AI·하네스가 못 늘림
+RUN_ENTRIES = {"first_day_equal"}  # run()이 실행하는 규칙. breakout은 엔진 v3(L2c)부터
+# 규칙별 숫자 묶음 키 (전부 정수, D162). 정의는 app/signals.py, 기본값은 harness_builder.RULE_DEFAULTS
+ENTRY_PARAMS = {
+    "first_day_equal": (),
+    "breakout": ("lookback_days", "volume_pct", "close_above_pct", "high_near_pct", "low_above_pct", "exit_ma_days"),
+}
+BREAKOUT_MAX_DAYS = 251  # lookback_days·exit_ma_days 상한: 준비 기간 252개 봉(d 포함) 안에서 계산되게 (D158)
 PICKS = {"market_cap_top"}
 MARKETS = {"kr", "us"}
 
@@ -48,6 +55,7 @@ class Strategy:
     max_positions: int
     position_size_pct: int | float
     stop_loss_pct: int | float
+    entry_params: dict[str, int] | None = None  # breakout만: 숫자 6개 (D162). first_day_equal = None
 
 
 def _get(data: Any, path: str) -> Any:
@@ -65,6 +73,47 @@ def _number(value: Any, path: str) -> int | float:
     return value
 
 
+def _entry(value: Any) -> tuple[str, dict[str, int] | None]:
+    """entry 두 모양 (D162): 옛 문자열 `first_day_equal` = `{rule: first_day_equal}`,
+    `{rule: breakout, breakout: {정수 6개}}`. 빠진 값·정수 아님·모르는 키·A에 breakout 블록 → StrategyError."""
+    if isinstance(value, str):
+        value = {"rule": value}
+    if not isinstance(value, dict) or "rule" not in value:
+        raise StrategyError(f"entry 모양이 아님: {value!r}")
+    rule = value["rule"]
+    if not isinstance(rule, str) or rule not in ENTRIES:
+        raise StrategyError(f"entry.rule 허용 밖: {rule!r}")
+    keys = ENTRY_PARAMS[rule]
+    extra = set(value) - {"rule"} - ({rule} if keys else set())
+    if extra:
+        raise StrategyError(f"entry {rule}에 맞지 않는 키: {sorted(extra)}")
+    if not keys:
+        return rule, None
+    block = value.get(rule)
+    if not isinstance(block, dict):
+        raise StrategyError(f"entry.{rule} 블록 없음")
+    unknown = set(block) - set(keys)
+    if unknown:
+        raise StrategyError(f"entry.{rule}에 모르는 키: {sorted(unknown)}")
+    params: dict[str, int] = {}
+    for key in keys:
+        if key not in block:
+            raise StrategyError(f"strategy.yaml에 entry.{rule}.{key} 없음")
+        v = block[key]
+        if isinstance(v, bool) or not isinstance(v, int):
+            raise StrategyError(f"entry.{rule}.{key}는 정수: {v!r}")
+        params[key] = v
+    for key in ("lookback_days", "exit_ma_days"):
+        if not 1 <= params[key] <= BREAKOUT_MAX_DAYS:
+            raise StrategyError(f"entry.breakout.{key}는 1~{BREAKOUT_MAX_DAYS}: {params[key]!r}")
+    for key in ("volume_pct", "close_above_pct", "high_near_pct", "low_above_pct"):
+        if params[key] < 0:
+            raise StrategyError(f"entry.breakout.{key}는 0 이상: {params[key]!r}")
+    if params["high_near_pct"] > 100:
+        raise StrategyError(f"entry.breakout.high_near_pct는 100 이하: {params['high_near_pct']!r}")
+    return rule, params
+
+
 def parse_strategy(strategy_yaml: str) -> Strategy:
     """저장된 strategy.yaml 텍스트 → Strategy. 키 하나라도 없거나 허용 밖이면 StrategyError."""
     try:
@@ -74,7 +123,7 @@ def parse_strategy(strategy_yaml: str) -> Strategy:
 
     market = _get(data, "universe.market")
     pick = _get(data, "universe.pick")
-    entry = _get(data, "entry")
+    entry, entry_params = _entry(_get(data, "entry"))
     n = _get(data, "portfolio.max_positions")
     size = _number(_get(data, "portfolio.position_size_pct"), "portfolio.position_size_pct")
     stop = _number(_get(data, "portfolio.stop_loss_pct"), "portfolio.stop_loss_pct")
@@ -83,8 +132,6 @@ def parse_strategy(strategy_yaml: str) -> Strategy:
         raise StrategyError(f"universe.market 허용 밖: {market!r}")
     if pick not in PICKS:
         raise StrategyError(f"universe.pick 허용 밖: {pick!r}")
-    if entry not in ENTRIES:
-        raise StrategyError(f"entry 허용 밖: {entry!r}")
     if isinstance(n, bool) or not isinstance(n, int) or n < 1:
         raise StrategyError(f"portfolio.max_positions는 1 이상 정수: {n!r}")
     if not size > 0:
@@ -93,7 +140,7 @@ def parse_strategy(strategy_yaml: str) -> Strategy:
         raise StrategyError(f"portfolio.stop_loss_pct는 0과 100 사이: {stop!r}")
     if Decimal(repr(size)) * n > 100:
         raise StrategyError(f"max_positions × position_size_pct > 100: {n} × {size}")
-    return Strategy(market, pick, entry, n, size, stop)
+    return Strategy(market, pick, entry, n, size, stop, entry_params)
 
 
 def pick_symbols(strategy: Strategy, candidates: list[dict]) -> list[dict]:
@@ -193,6 +240,8 @@ def run(
 
     costs = inputs.costs.table 사본(표 이름 → 행). fx = 국내 None, 미국 필수 (원/달러 일별 봉).
     """
+    if strategy.entry not in RUN_ENTRIES:
+        raise StrategyError(f"entry {strategy.entry!r}는 아직 엔진에서 실행하지 않음 (엔진 v3, L2c)")
     market = strategy.market
     if (market == "us") != (fx is not None):
         raise ValueError("fx는 미국만, 미국은 필수")
